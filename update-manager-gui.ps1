@@ -2087,10 +2087,11 @@ $E.BtnNeueFassung.Add_Click({
             $d = Lade-Setup $Fassung $Ordner
             $sicherung = Sichere-AltenStand -ZielOrdner $Ziel -ArbeitsOrdner $Arbeits
             $r = Installiere-Setup -Pfad $d.Pfad -ErwarteteSumme $d.Summe -UnsigniertErlaubt:$Unsig
-            if ($r.Gestartet -and -not (Pruefe-NeuenStand -ZielOrdner $Ziel -Erwartete $sicherung.Dateien)) {
-                $null = Stelle-AltenStandWiederHer -SicherungsOrdner $sicherung.Sicherung -ZielOrdner $Ziel -Dateien $sicherung.Dateien
-                $r = @{ Gestartet = $false; ExitCode = $r.ExitCode; Meldung = 'Der neue Stand war unvollstaendig, der alte laeuft weiter' }
-            }
+            # Nur ExitCode 0 und die grobe Pruefe lassen den neuen Stand
+            # gelten; jeder andere Ausgang stellt den alten wieder her
+            # (Pruefer, Mittel-Fund: der Pruefung wird nicht vertraut).
+            $e = Sichere-NachSetup -ZielOrdner $Ziel -ArbeitsOrdner $Arbeits -Sicherung $sicherung -ExitCode $r.ExitCode
+            if (-not $e.Ok) { $r = @{ Gestartet = $false; ExitCode = $r.ExitCode; Meldung = $e.Meldung } }
             $r
         } catch {
             @{ Gestartet = $false; ExitCode = $null; Meldung = "Nicht geladen: $($_.Exception.Message)" }
