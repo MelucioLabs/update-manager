@@ -82,10 +82,10 @@ param(
     [switch]$ProtokollAnzeigen,
 
     # Fehlermeldung aus der Oberflaeche: Grund, Version und (wenn der Nutzer
-    # zugestimmt hat) das maskierte Protokoll-Ende gehen an den bestehenden
-    # Push-Dienst der Leitstelle, danach beendet sich das Skript sofort.
-    # Kein Menue, kein Lauf, keine Rechte noetig.
-    # Exit 0: gesendet. Exit 6: gescheitert (Fenster zeigt den Fehler an).
+    # zugestimmt hat) das maskierte Protokoll-Ende gehen an die Leitstelle
+    # im Portal (Weg 1: Tafel, wie die Wachen sie beschreiben), danach
+    # beendet sich das Skript sofort. Kein Menue, kein Lauf, keine Rechte
+    # noetig. Exit 0: gesendet. Exit 6: gescheitert (Fenster zeigt es an).
     [switch]$FehlerMelden,
 
     # Ob das Protokoll-Ende mit der Fehlermeldung mitgeht. Vorgabe: nein;
@@ -338,9 +338,6 @@ if ($UILang -eq "de") {
         "push_ohne_adresse"     = "Benachrichtigung ist eingeschaltet, aber ohne Adresse - es geht nichts raus"
         "push_ohne_zugang"      = "Benachrichtigung ist eingeschaltet, aber die Zugangsdatei fehlt"
         "push_fehler"           = "Benachrichtigung fehlgeschlagen"
-        "fehler_melden_titel"   = "Update-Manager: Fehlermeldung"
-        "fehler_melden_log_kopf" = "Protokoll-Ende (maskiert):"
-        "fehler_melden_grund"   = "Fehlermeldung aus der Oberflaeche"
         "job_fehler"            = "Abfrage fehlgeschlagen"
         "job_grenze"            = "Zeitgrenze"
         "zeit_start"            = "Start dauerte"
@@ -424,6 +421,17 @@ if ($UILang -eq "de") {
         "log_started"           = "Update Manager gestartet"
         "log_stopped"           = "Update Manager beendet."
         "log_full_start"        = "Starte vollständiges Update..."
+
+        # Meldeweg zur Leitstelle (Chip von Leiti, 28.11.2026): strukturiertes
+        # App-Log + Fehlermeldung an die Leitstelle.
+        "applog_gestartet"      = "App-Log gestartet"
+        "applog_rotiert"        = "App-Log rotiert (Größe)"
+        "applog_fehler"         = "App-Log nicht schreibbar"
+        "meldung_portal"        = "Meldung an die Leitstelle im Portal gesendet"
+        "meldung_portal_aus"    = "Meldung an die Leitstelle nicht möglich, zweiter Weg (ntfy) dran"
+        "fehler_melden_titel"   = "Update-Manager: Fehlermeldung"
+        "fehler_melden_grund"   = "Fehlermeldung aus der Oberfläche"
+        "fehler_melden_log_kopf" = "Protokoll-Ende (maskiert):"
     }
 } else {
     # English (Fallback)
@@ -642,9 +650,6 @@ if ($UILang -eq "de") {
         "push_ohne_adresse"     = "Notification is enabled but has no address - nothing is sent"
         "push_ohne_zugang"      = "Notification is enabled but the credentials file is missing"
         "push_fehler"           = "Notification failed"
-        "fehler_melden_titel"   = "Update manager: error report"
-        "fehler_melden_log_kopf" = "End of log (masked):"
-        "fehler_melden_grund"   = "Error report from the user interface"
         "job_fehler"            = "Query failed"
         "job_grenze"            = "time limit"
         "zeit_start"            = "start took"
@@ -728,6 +733,16 @@ if ($UILang -eq "de") {
         "log_started"           = "Update Manager started"
         "log_stopped"           = "Update Manager stopped."
         "log_full_start"        = "Starting full update..."
+
+        # Meldeweg zur Leitstelle (chip of 28.11.2026): app log + error report
+        "applog_gestartet"      = "App log started"
+        "applog_rotiert"        = "App log rotated (size)"
+        "applog_fehler"         = "App log not writable"
+        "meldung_portal"        = "Report delivered to the Leitstelle board in the portal"
+        "meldung_portal_aus"    = "Report to the Leitstelle not possible, second route (ntfy) used"
+        "fehler_melden_titel"   = "Update manager: error report"
+        "fehler_melden_grund"   = "Error report from the user interface"
+        "fehler_melden_log_kopf" = "End of log (masked):"
     }
 }
 
@@ -769,12 +784,7 @@ foreach ($n in 'ProgramData', 'TEMP') {
 # ins Leere, und das Protokoll waere still verschwunden.
 $LogDir    = Join-Path $env:ProgramData "UpdateManager"
 $LogFile   = "$LogDir\universal-update-manager.log"
-# Strukturiertes App-Log (JSONL) neben dem Lesbar-Protokoll. Jede Zeile des
-# Protokolls steht dort als maschinenlesbares Ereignis (ts, version, level,
-# ereignis, meldung), damit Start, Version, Update-Schritte und Fehler sich
-# zuverlaessig auslesen lassen - z.B. fuer die Fehlermeldung an die Leitstelle.
-$AppLogDatei    = "$LogDir\app-log.jsonl"
-$AppLogMaxBytes = 1MB
+
 # Der Name der geplanten Aufgabe steht an mehreren Stellen; eine
 # Umbenennung soll genau eine Zeile sein.
 $AufgabeName     = "UpdateManager-SilentMode"
@@ -782,6 +792,12 @@ $ConfigFile      = "$PSScriptRoot\update-config.json"
 # Die Fassung dieser Maschine. Gewinnt ueber die mitgelieferte, wird nicht
 # versioniert (siehe Get-UpdateConfig).
 $ConfigFileLocal = "$PSScriptRoot\update-config.local.json"
+# Strukturiertes App-Log (JSONL) neben dem Lesbar-Protokoll. Jede Zeile des
+# Protokolls steht dort als maschinenlesbares Ereignis (ts, version, level,
+# ereignis, meldung), damit Start, Version, Update-Schritte und Fehler sich
+# zuverlaessig auslesen lassen - z.B. fuer die Fehlermeldung an die Leitstelle.
+$AppLogDatei    = "$LogDir\app-log.jsonl"
+$AppLogMaxBytes = 1MB
 
 if (-not (Test-Path $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
 
@@ -843,6 +859,88 @@ function Repair-LogKodierung {
 . "$PSScriptRoot\bios-stand.ps1"
 . "$PSScriptRoot\leitstelle-meldeweg.ps1"
 
+function Maskiere-LogText {
+    <#
+        Personenbezogene Daten aus einer Protokollzeile ziehen, BEVOR sie in
+        das App-Log oder in eine Meldung an die Leitstelle geht (Weg C).
+
+        Was gemaessigt wird: der Windows-Benutzername in Pfaden
+        (C:\Users\name), in der Form USERDOMAIN\name und als bloßes Wort,
+        E-Mail-Adressen. Technische Fakten (Versionen, Fehlermeldungen,
+        Paketnamen) bleiben stehen - ein maskiertes Protokoll, das nichts
+        mehr sagt, ist nutzlos.
+    #>
+    param([string]$Text)
+    if (-not $Text) { return $Text }
+    # Benutzerordner, Windows- und deutscher Schreibweise
+    $Text = [regex]::Replace($Text, '(?i)((?:users|benutzer)\\)[^\\\s:"]+', '$1<maskiert>')
+    # Benutzername in der Form USERDOMAIN\name und als bloßes Wort
+    if ($env:USERDOMAIN -and $env:USERNAME) {
+        $Text = [regex]::Replace($Text, [regex]::Escape("$env:USERDOMAIN\$env:USERNAME"), '<maskiert>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
+    if ($env:USERNAME) {
+        $Text = [regex]::Replace($Text, "\b$([regex]::Escape($env:USERNAME))\b", '<maskiert>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
+    # Rechnername, wo er als Wort steht
+    if ($env:COMPUTERNAME) {
+        $Text = [regex]::Replace($Text, [regex]::Escape($env:COMPUTERNAME), '<maskiert>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
+    return $Text
+}
+
+function Write-AppLog {
+    <#
+        Das generelle App-Log (Chip von Leiti, 28.11.2026): Jede Zeile aus
+        Write-Log landet HIER zusaetzlich als strukturierte Zeile (JSONL),
+        damit Start, Fassung, Update-Schritte und Fehler maschinenlesbar
+        bleiben. Rotation nach Groesse (ab 1 MB eine Stufe weit nach .old).
+        Scheitert das Schreiben, schweigt diese Funktion - ein Log, das
+        fehlt, darf den Lauf nicht aufhalten.
+    #>
+    param([string]$Stufe = "INFO", [string]$Ereignis = "lauf", [string]$Message = "")
+
+    try {
+        if (-not (Test-Path $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
+        $soll = @{
+            ts      = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+            version = $UpdaterVersion
+            level   = $Stufe
+            ereignis = $Ereignis
+            meldung = (Maskiere-LogText $Message)
+        } | ConvertTo-Json -Compress
+        # Rotation: ab 1 MB die Altdatei (.old) einmalig ueberschrieben.
+        if ((Test-Path $AppLogDatei) -and ((Get-Item $AppLogDatei -ErrorAction SilentlyContinue).Length -gt 1MB)) {
+            Move-Item -Force $AppLogDatei "$AppLogDatei.old"
+        }
+        Add-Content -Path $AppLogDatei -Value $soll -Encoding UTF8 -ErrorAction SilentlyContinue
+    } catch { }
+}
+
+function Send-Fehlermeldung {
+    <#
+        Fehlermeldung an die Leitstelle. WEG 1 ist die Tafel im Portal
+        (Send-TafelMeldung: POST /api/leitstelle/intern/meldungen wie bei
+        den Wachen, Welle 3). Scheitert der Portal-Weg, faellt der
+        BESTEHENDE Push-Weg ein (Send-Meldung, ntfy). Der Nutzer bestaetigt
+        in der Oberflaeche, ob das Protokoll mitgeht; hier kommt nur an,
+        wozu er ja gesagt hat. Maskierung vorher (Maskiere-LogText, Weg C).
+    #>
+    param([string]$Grund = "", [switch]$MitLog)
+
+    $text = New-Object System.Text.StringBuilder
+    if ($Grund) { [void]$text.AppendLine($Grund); [void]$text.AppendLine("") }
+    [void]$text.AppendLine("Version: $UpdaterVersion")
+    if ($MitLog -and (Test-Path $LogFile)) {
+        [void]$text.AppendLine($T['fehler_melden_log_kopf'])
+        $zeilen = Get-Content -Path $LogFile -Tail 40 -Encoding UTF8 -ErrorAction SilentlyContinue
+        foreach ($z in $zeilen) { [void]$text.AppendLine((Maskiere-LogText $z)) }
+    }
+    # WEG 1: die Tafel im Portal. Ging sie nicht (kein ssh, kein Token),
+    # bleibt der alte ntfy-Kanal als zweiter Weg.
+    if (Send-TafelMeldung -Text $text.ToString().TrimEnd() -Live) { return $true }
+    return (Send-Meldung -Titel $T['fehler_melden_titel'] -Text $text.ToString().TrimEnd())
+}
+
 function Write-Log {
     param([string]$Message, [string]$Level = "INFO")
     $entry = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] [$Level] $Message"
@@ -853,7 +951,7 @@ function Write-Log {
     # Funktion, bleibt es beim Textprotokoll).
     if (-not (Test-ProtokollRauschen -Message $Message -Level $Level)) {
         if (Get-Command Write-AppLog -ErrorAction SilentlyContinue) {
-            Write-AppLog -Message $Message -Level $Level
+            Write-AppLog -Stufe $Level -Ereignis 'lauf' -Message $Message
         }
     }
     # UTF-8, nicht die Windows-Vorgabe. Add-Content schreibt in Windows
@@ -872,94 +970,6 @@ function Write-Log {
         "INFO"    { Write-Host $Message -ForegroundColor $ColorInfo }
         default   { Write-Host $Message }
     }
-}
-
-function Maskiere-LogText {
-    <#
-        Personenbezogene Daten aus einer Protokollzeile ziehen, BEVOR sie in
-        das App-Log oder in eine Meldung an die Leitstelle geht (Weg C).
-
-        Was gemaessigt wird: der Windows-Benutzername in Pfaden
-        (C:\Users\name), in der Form USERDOMAIN\name, als bloßes Wort und
-        E-Mail-Adressen. Technische
-        Fakten (Versionen, Fehlermeldungen, Paketnamen) bleiben stehen - ein
-        maskiertes Protokoll, das nichts mehr sagt, ist nutzlos.
-    #>
-    param([string]$Text)
-    if (-not $Text) { return $Text }
-    # Benutzerordner, Windows- und deutscher Schreibweise
-    $Text = [regex]::Replace($Text, '(?i)((?:users|benutzer)\\)[^\\\s:"]+', '$1<maskiert>')
-    # Benutzername in der Form USERDOMAIN\name und als bloßes Wort
-    if ($env:USERDOMAIN -and $env:USERNAME) {
-        $Text = [regex]::Replace($Text, [regex]::Escape("$env:USERDOMAIN\$env:USERNAME"), '<maskiert>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-    }
-    if ($env:USERNAME) {
-        $Text = [regex]::Replace($Text, "\b$([regex]::Escape($env:USERNAME))\b", '<maskiert>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-    }
-    # E-Mail-Adressen
-    $Text = [regex]::Replace($Text, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<maskiert>')
-    # Rechnername, wo er als Wort steht
-    if ($env:COMPUTERNAME) {
-        $Text = [regex]::Replace($Text, [regex]::Escape($env:COMPUTERNAME), '<maskiert>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-    }
-    return $Text
-}
-
-function Write-AppLog {
-    <#
-        Strukturiertes, rotierendes App-Log (app-log.jsonl). Jedes Protokoll-
-        ereignis als eine JSON-Zeile: Start, Version, Update-Schritte, Fehler.
-        Rotation nach Groesse (ab 1 MB eine Stufe weit nach .old), damit der
-        Maschinenordner nicht waechst; das Lesbar-Protokoll bleibt unberuehrt.
-    #>
-    param([string]$Message, [string]$Level = "INFO", [string]$Ereignis = "lauf")
-
-    try {
-        if ((Test-Path $AppLogDatei) -and (Get-Item $AppLogDatei).Length -gt $AppLogMaxBytes) {
-            Move-Item -Path $AppLogDatei -Destination "$AppLogDatei.old" -Force -ErrorAction SilentlyContinue
-        }
-        $eintrag = [pscustomobject]@{
-            ts      = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss')
-            version = $UpdaterVersion
-            level   = $Level
-            ereignis = $Ereignis
-            meldung = (Maskiere-LogText $Message)
-        }
-        # UTF-8 wie beim Lesbar-Protokoll (siehe Write-Log: 5.1 schreibt sonst ANSI).
-        Add-Content -Path $AppLogDatei -Value ($eintrag | ConvertTo-Json -Compress) -Encoding UTF8 -ErrorAction SilentlyContinue
-    } catch {
-        # Ein misslungenes App-Log darf den Lauf nicht kippen; es steht im
-        # Lesbar-Protokoll ohnehin alles noch einmal.
-    }
-}
-
-function Send-Fehlermeldung {
-    <#
-        Fehlermeldung an die Leitstelle. WEG 1 ist die Tafel im Portal
-        (Send-TafelMeldung: POST /api/leitstelle/intern/meldungen wie bei
-        den Wachen, Welle 3). Scheitert der Portal-Weg, faellt der
-        BESTEHENDE Push-Weg ein (Send-Meldung, ntfy - dieselbe Anbindung
-        wie der stille Lauf). Der Nutzer bestaetigt in der Oberflaeche, ob
-        das Protokoll mitgeht; hier kommt nur an, wozu er ja gesagt hat.
-        Das Protokoll-Ende wird vorher maskiert (Maskiere-LogText, Weg C).
-    #>
-    param([string]$Grund = "", [switch]$MitLog)
-
-    $text = New-Object System.Text.StringBuilder
-    if ($Grund) { [void]$text.AppendLine($Grund); [void]$text.AppendLine("") }
-    [void]$text.AppendLine("Version: $UpdaterVersion")
-    [void]$text.AppendLine("")
-    if ($MitLog -and (Test-Path $LogFile)) {
-        [void]$text.AppendLine($T['fehler_melden_log_kopf'])
-        $zeilen = Get-Content -Path $LogFile -Tail 40 -Encoding UTF8 -ErrorAction SilentlyContinue
-        foreach ($z in $zeilen) { [void]$text.AppendLine((Maskiere-LogText $z)) }
-    }
-    # WEG 1: die Tafel im Portal (wie die Wachen sie beschreiben). Ging sie
-    # nicht (kein ssh, kein Token), bleibt der alte ntfy-Kanal als zweiter Weg.
-    # -Live ist Pflicht: nur dieser eine Aufruf ist der echte Weg; alles
-    # andere (Proben, Tests) bleibt ohne das Flag im Trockenen.
-    if (Send-TafelMeldung -Text $text.ToString().TrimEnd() -Live) { return $true }
-    return (Send-Meldung -Titel $T['fehler_melden_titel'] -Text $text.ToString().TrimEnd())
 }
 
 function Get-LaufExitCode {
@@ -3411,7 +3421,9 @@ function Invoke-LogPflege {
 try {
     # App-Log: Der Start-Eintrag steht vor allem anderen, mit der Version.
     # Jedes weitere Ereignis kommt ueber Write-Log hier an.
-    Write-AppLog -Message "Update-Manager gestartet" -Level "INFO" -Ereignis "start"
+    if (Get-Command Write-AppLog -ErrorAction SilentlyContinue) {
+        Write-AppLog -Stufe 'INFO' -Ereignis 'start' -Message 'Update-Manager gestartet'
+    }
 
     # ZUERST, ohne Protokoll und ohne Vorbereitung: Diese Ausgabe liest ein
     # anderes Programm, und zwischen Anfrage und Antwort gehoert nichts als
@@ -3427,10 +3439,11 @@ try {
     }
 
     if ($FehlerMelden) {
-        # Fehlermeldung aus der Oberflaeche an die Leitstelle (bestehender
-        # Push-Weg). Kein Menue, kein Lauf, nichts am System geaendert, keine
-        # Rechte noetig - darum wie die reinen Abfragen VOR der Rechtepruefung.
-        # Die Bestaetigung, ob das Protokoll mitgeht, ist Sache der Oberflaeche.
+        # Fehlermeldung aus der Oberflaeche an die Leitstelle (Weg 1: Tafel
+        # im Portal, Weg 2: ntfy). Kein Menue, kein Lauf, nichts am System
+        # geaendert, keine Rechte noetig - darum wie die reinen Abfragen VOR
+        # der Rechtepruefung. Die Bestaetigung, ob das Protokoll mitgeht,
+        # ist Sache der Oberflaeche.
         $Global:Config = Get-UpdateConfig
         if (Send-Fehlermeldung -Grund $T['fehler_melden_grund'] -MitLog:$MitLog) { exit 0 }
         exit 6
