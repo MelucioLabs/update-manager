@@ -45,17 +45,21 @@ function Send-TafelMeldung {
     if (-not $Live) { return $false }
 
     if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
-    $token = ''
-    try {
-        $roh = & ssh -o BatchMode=yes -o ConnectTimeout=10 hetzner `
-            'grep -m1 ''^LEITSTELLE_TOKEN='' ~/apps/portal-api/.env | cut -d= -f2-' 2>$null
-        if ($LASTEXITCODE -eq 0) { $token = ([string]($roh -join '')).Trim() }
-    } catch { }
-    if (-not $token) { return $false }
 
+    # TOKEN BLEIBT AUF DEM HOST (Pruefer-Fund 28.11.2026): Der Wert wird
+    # NICHT in eine lokale Variable geholt. Erreichbarkeit und Vorhandensein
+    # werden nur gezaehlt (grep -c, Ausgabe ins Leere); der Fernaufruf liest
+    # das Geheimnis DORT aus der .env und schiebt es per printf an das curl
+    # auf dem Host. Auf dieser Maschine steht der Wert nie.
     $bodyDatei = Join-Path ([System.IO.Path]::GetTempPath()) ("meldung-" + [guid]::NewGuid().ToString('N') + ".json")
     $fernDatei = '/tmp/meldung-body.json'
     try {
+        # Erreichbarkeit: nur zaehlen, Ausgabe wegwerfen. 0 Treffer heisst
+        # kein Geheimnis auf dem Host, der Weg ist zu (Rueckfall an ntfy).
+        & ssh -o BatchMode=yes -o ConnectTimeout=10 hetzner `
+            'grep -c ''^LEITSTELLE_TOKEN='' ~/apps/portal-api/.env > /dev/null' 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { return $false }
+
         @{ text = $Text; thema = $Thema; bezug = $Bezug } |
             ConvertTo-Json -Compress |
             Set-Content -LiteralPath $bodyDatei -Encoding UTF8
@@ -63,9 +67,10 @@ function Send-TafelMeldung {
         & scp -q $bodyDatei "hetzner:$fernDatei"
         if ($LASTEXITCODE -ne 0) { return $false }
 
-        # stdin von ssh liest hier niemand: T=$(...) haelt das Geheimnis nur
-        # auf dem Host, printf gibt es als Kopfzeile an das curl dort.
+        # Der Fernaufruf haelt das Geheimnis nur in der Shell-Variablen des
+        # HOSTS; printf gibt es als Kopfzeile an das curl dort.
         $fern = 'T=$(grep -m1 ''^LEITSTELLE_TOKEN='' ~/apps/portal-api/.env | cut -d= -f2-); ' +
+                'if [ -z "$T" ]; then echo KEIN_TOKEN; exit 3; fi; ' +
                 'printf ''X-Leitstelle-Token: %s\n'' "$T" | ' +
                 'curl -s -m 15 -o /tmp/meldung-antwort.json -w ''%{http_code}'' ' +
                 '-H @- -H ''Content-Type: application/json'' -X POST ' +

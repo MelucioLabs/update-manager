@@ -852,7 +852,8 @@ function Maskiere-LogText {
         das App-Log oder in eine Meldung an die Leitstelle geht (Weg C).
 
         Was gemaessigt wird: der Windows-Benutzername in Pfaden
-        (C:\Users\name), E-Mail-Adressen und der Rechnername. Technische
+        (C:\Users\name), in der Form USERDOMAIN\name, als bloßes Wort und
+        E-Mail-Adressen. Technische
         Fakten (Versionen, Fehlermeldungen, Paketnamen) bleiben stehen - ein
         maskiertes Protokoll, das nichts mehr sagt, ist nutzlos.
     #>
@@ -860,6 +861,13 @@ function Maskiere-LogText {
     if (-not $Text) { return $Text }
     # Benutzerordner, Windows- und deutscher Schreibweise
     $Text = [regex]::Replace($Text, '(?i)((?:users|benutzer)\\)[^\\\s:"]+', '$1<maskiert>')
+    # Benutzername in der Form USERDOMAIN\name und als bloßes Wort
+    if ($env:USERDOMAIN -and $env:USERNAME) {
+        $Text = [regex]::Replace($Text, [regex]::Escape("$env:USERDOMAIN\$env:USERNAME"), '<maskiert>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
+    if ($env:USERNAME) {
+        $Text = [regex]::Replace($Text, "\b$([regex]::Escape($env:USERNAME))\b", '<maskiert>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
     # E-Mail-Adressen
     $Text = [regex]::Replace($Text, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<maskiert>')
     # Rechnername, wo er als Wort steht

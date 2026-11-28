@@ -2124,6 +2124,8 @@ $fn10
 # 10a Maskierung
 `$maskiert = Maskiere-LogText 'Lauf von C:\Users\elke gestartet, Rueckfrage an elke@example.com auf PROBE-MASCHINE, winget 1.11.400'
 `$script:Mask10 = `$maskiert
+# Beide Namensformen: USERDOMAIN\name und der bloße Name als Wort.
+`$script:MaskName10 = Maskiere-LogText "$env:USERDOMAIN\$env:USERNAME hat eingegriffen, $env:USERNAME war dabei"
 
 # 10b App-Log: Struktur
 Write-AppLog -Message 'Update-Manager gestartet' -Level 'INFO' -Ereignis 'start'
@@ -2160,6 +2162,23 @@ Set-Content -Path `$LogFile -Value '[2026-11-28 04:00:00] [ERROR] C:\Users\elke:
             } else {
                 Melde 'ok' 'Maskierung: Nutzername, E-Mail und Rechnername weg, Fakten bleiben'
             }
+            # Namensformen (Pruefer-Fund 28.11.2026): USERDOMAIN\name und der
+            # bloße Name als Wort gehen gleichfalls nicht durch.
+            if ($MaskName10 -match [regex]::Escape("$env:USERDOMAIN\$env:USERNAME") -or $MaskName10 -match [regex]::Escape($env:USERNAME)) {
+                Schlecht "Maskierung: Benutzername als USERDOMAIN\name oder bloßes Wort blieb stehen: '$MaskName10'"
+            } else {
+                Melde 'ok' 'Maskierung: USERDOMAIN\name und bloßer Benutzername sind weg'
+            }
+            # Token kommt nie auf die Maschine (Pruefer-Fund 28.11.2026): kein
+            # Skript im Paket holt den Token-Wert in eine Variable; er bleibt
+            # auf dem Host (T=$(grep ...) im Fernaufruf, nur gezaehlt geprueft).
+            foreach ($datei10f in @('universal-update-manager.ps1','update-manager-gui.ps1','leitstelle-meldeweg.ps1')) {
+                $quell10f = Get-Content (Join-Path $Ordner $datei10f) -Raw
+                if ($quell10f -match '(?i)\$\w*token\w*\s*=') {
+                    Schlecht "$datei10f holt den Token-Wert in eine lokale Variable"
+                }
+            }
+            if (-not ($Fehler | Where-Object { $_ -match 'Token' })) { Melde 'ok' 'Token-Wert kommt nie lokal an (nur Zaehlen und Fernaufruf)' }
 
             # 10b
             if ($Json10.Count -ge 2 -and
