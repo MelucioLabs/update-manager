@@ -325,3 +325,96 @@ function Installiere-Setup {
         if ($strom) { $strom.Dispose() }
     }
 }
+
+# ── Abbruchsicherung (Chip vom 28.11.2026) ──────────────────────────────────
+# Regel: Niemals loeschen oder ersetzen, bevor die neuen Dateien vollstaendig
+# geladen und geprueft sind, und der alte Stand bleibt bei jedem Abbruch
+# vollstaendig laufen. Das Merkmal liegt bewusst AUSSERHALB des
+# Installationsordners: Stirbt der Lauf mitten in der Kopie, stellt der
+# naechste Start den alten Stand wieder her, bevor die Oberflaeche etwas anfasst.
+
+function Sichere-AltenStand {
+    <#
+        Kopiert den ganzen Stand des Zielordners in einen eigenen
+        Sicherungsordner und schreibt das Merkmal des laufenden
+        Selbst-Updates. Wirft bei jedem Fehler: Der Aufrufer bricht dann ab,
+        BEVOR irgendetwas ersetzt wird.
+    #>
+    param([string]$ZielOrdner, [string]$ArbeitsOrdner)
+    if (-not (Test-Path -LiteralPath $ZielOrdner)) { throw "Zielordner fehlt: $ZielOrdner" }
+    if (-not (Test-Path -LiteralPath $ArbeitsOrdner)) { New-Item -ItemType Directory -Path $ArbeitsOrdner -Force | Out-Null }
+    $sicherung = Join-Path $ArbeitsOrdner ('alt-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $sicherung -Force | Out-Null
+    $dateien = @()
+    foreach ($d in @(Get-ChildItem -LiteralPath $ZielOrdner -File -Force)) {
+        Copy-Item -LiteralPath $d.FullName -Destination (Join-Path $sicherung $d.Name) -Force
+        $dateien += $d.Name
+    }
+    [ordered]@{
+        angelegt  = [datetime]::UtcNow.ToString('o')
+        ziel      = "$ZielOrdner"
+        sicherung = "$sicherung"
+        dateien   = $dateien
+    } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $ArbeitsOrdner 'selbst-update-kopie.json') -Encoding UTF8
+    return @{ Sicherung = $sicherung; Dateien = $dateien }
+}
+
+function Pruefe-NeuenStand {
+    # $true nur, wenn jede gesicherte Datei im Zielordner wieder da ist und
+    # nicht leer ist: Eine halbe Kopie gilt nie als neuer Stand.
+    param([string]$ZielOrdner, [string[]]$Erwartete)
+    foreach ($n in $Erwartete) {
+        if ([string]::IsNullOrWhiteSpace($n)) { return $false }
+        $p = Join-Path $ZielOrdner $n
+        if (-not (Test-Path -LiteralPath $p)) { return $false }
+        if ((Get-Item -LiteralPath $p -Force).Length -le 0) { return $false }
+    }
+    return $true
+}
+
+function Stelle-AltenStandWiederHer {
+    <#
+        Spielt den gesicherten Stand zurueck. Rein Dateiarbeit: Das Merkmal
+        raeumt die Reparatur beim naechsten Start ab. Wirft nicht: Ein Rest
+        im Zielordner bleibt stehen, statt den Start der Oberflaeche zu
+        blockieren.
+    #>
+    param([string]$SicherungsOrdner, [string]$ZielOrdner, [string[]]$Dateien)
+    $gestellt = 0
+    foreach ($n in $Dateien) {
+        $q = Join-Path $SicherungsOrdner $n
+        if (-not (Test-Path -LiteralPath $q)) { continue }
+        Copy-Item -LiteralPath $q -Destination (Join-Path $ZielOrdner $n) -Force
+        $gestellt++
+    }
+    return $gestellt
+}
+
+function Repariere-AbgebrocheneKopie {
+    <#
+        Beim naechsten Start: Steht noch ein Merkmal eines laufenden
+        Selbst-Updates und der Zielordner ist unvollstaendig, kommt der alte
+        Stand zurueck. Gibt @{ Repariert; Meldung } zurueck und wirft nie.
+    #>
+    param([string]$ZielOrdner, [string]$ArbeitsOrdner)
+    $merkmal = Join-Path $ArbeitsOrdner 'selbst-update-kopie.json'
+    if (-not (Test-Path -LiteralPath $merkmal)) { return @{ Repariert = $false; Meldung = '' } }
+    try {
+        $m = Get-Content -LiteralPath $merkmal -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $m.sicherung) { Remove-Item -LiteralPath $merkmal -Force; return @{ Repariert = $false; Meldung = '' } }
+        $fehlt = @()
+        foreach ($n in @($m.dateien | ForEach-Object { "$_" })) {
+            if (-not (Test-Path -LiteralPath (Join-Path $ZielOrdner $n))) { $fehlt += $n }
+        }
+        if ($fehlt.Count -eq 0) {
+            # Der neue Stand ist vollstaendig geworden: nur das Merkmal weg.
+            Remove-Item -LiteralPath $merkmal -Force -ErrorAction SilentlyContinue
+            return @{ Repariert = $false; Meldung = '' }
+        }
+        $gestellt = Stelle-AltenStandWiederHer -SicherungsOrdner "$($m.sicherung)" -ZielOrdner $ZielOrdner -Dateien @($m.dateien | ForEach-Object { "$_" })
+        Remove-Item -LiteralPath $merkmal -Force -ErrorAction SilentlyContinue
+        return @{ Repariert = $true; Meldung = "Selbst-Update wurde abgebrochen, der alte Stand ($gestellt Dateien) laeuft wieder" }
+    } catch {
+        return @{ Repariert = $false; Meldung = $_.Exception.Message }
+    }
+}

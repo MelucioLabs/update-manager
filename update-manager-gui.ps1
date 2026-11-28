@@ -115,6 +115,7 @@ try {
 $SelbstUpdateDatei   = Join-Path $SkriptOrdner 'selbst-update.ps1'
 $SelbstUpdateZustand = Join-Path $env:ProgramData 'UpdateManager\selbst-update.json'
 $SelbstUpdateOrdner  = Join-Path $env:ProgramData 'UpdateManager\setup'
+$SelbstUpdateArbeits = Join-Path $env:ProgramData 'UpdateManager\selbst-update'
 # Stand der letzten Pruefung (Feldtest 26.11.2026), gleiche Sorte Datei wie
 # selbst-update.json: kleine Maschine-Sache in ProgramData, nicht im Ordner
 # neben den Skripten.
@@ -137,6 +138,14 @@ if (Test-Path $AnsichtDatei) {
 $SelbstUpdateGeladen = $false
 if (Test-Path $SelbstUpdateDatei) {
     try { . $SelbstUpdateDatei; $SelbstUpdateGeladen = $true } catch { }
+}
+
+# Steht noch ein Merkmal eines abgebrochenen Selbst-Updates (Chip vom
+# 28.11.2026), kommt hier der alte Stand zurueck, bevor das Fenster etwas anzeigt.
+$SelbstUpdateReparatur = ''
+if ($SelbstUpdateGeladen) {
+    $reparatur = Repariere-AbgebrocheneKopie -ZielOrdner $SkriptOrdner -ArbeitsOrdner $SelbstUpdateArbeits
+    if ($reparatur.Repariert) { $SelbstUpdateReparatur = "$($reparatur.Meldung)" }
 }
 
 # Sprache und lokale Einstellungen (gui-sprache.ps1). Ohne das Modul kann das
@@ -1473,6 +1482,7 @@ function Zeige-SelbstUpdateStatus {
     param($Schalter, $Zustand)
     $zeitpunkt = Get-SelbstUpdateZeitpunkt -Zustand $Zustand -Sprache $Sprache
     $hinweis = Text-SelbstUpdateHinweis -PruefenAn ([bool]$Schalter.Pruefen) -Zeitpunkt $zeitpunkt -NeueFassung ([bool]$script:NeueFassung) -Version $UpdaterVersion -Sprache $Sprache
+    if ($script:SelbstUpdateReparatur) { $hinweis = "$($T['selbst_repariert']) $hinweis".Trim() }
     if ($hinweis) {
         $E.TxtSelbstUpdate.Text = $hinweis
         $E.TxtSelbstUpdate.Visibility = 'Visible'
@@ -2059,11 +2069,15 @@ $E.BtnNeueFassung.Add_Click({
     $E.BtnNeueFassung.IsEnabled = $false
     $E.BtnFassungSpaeter.IsEnabled = $false
     $E.TxtNeueFassung.Text = $T['selbst_wird_geladen']
+    # Der alte Stand wird gesichert, BEVOR das Setup etwas ersetzt; stirbt
+    # das Setup oder die Kopie, stellt der naechste Start ihn wieder her.
     $rs = [runspacefactory]::CreateRunspace()
     $rs.Open()
     $rs.SessionStateProxy.SetVariable('Modul', $SelbstUpdateDatei)
     $rs.SessionStateProxy.SetVariable('Fassung', $script:NeueFassung)
     $rs.SessionStateProxy.SetVariable('Ordner', $SelbstUpdateOrdner)
+    $rs.SessionStateProxy.SetVariable('Ziel', $SkriptOrdner)
+    $rs.SessionStateProxy.SetVariable('Arbeits', (Join-Path $env:ProgramData 'UpdateManager\selbst-update'))
     $rs.SessionStateProxy.SetVariable('Unsig', (-not $signiert))
     $ps = [PowerShell]::Create()
     $ps.Runspace = $rs
@@ -2071,7 +2085,13 @@ $E.BtnNeueFassung.Add_Click({
         . $Modul
         try {
             $d = Lade-Setup $Fassung $Ordner
-            Installiere-Setup -Pfad $d.Pfad -ErwarteteSumme $d.Summe -UnsigniertErlaubt:$Unsig
+            $sicherung = Sichere-AltenStand -ZielOrdner $Ziel -ArbeitsOrdner $Arbeits
+            $r = Installiere-Setup -Pfad $d.Pfad -ErwarteteSumme $d.Summe -UnsigniertErlaubt:$Unsig
+            if ($r.Gestartet -and -not (Pruefe-NeuenStand -ZielOrdner $Ziel -Erwartete $sicherung.Dateien)) {
+                $null = Stelle-AltenStandWiederHer -SicherungsOrdner $sicherung.Sicherung -ZielOrdner $Ziel -Dateien $sicherung.Dateien
+                $r = @{ Gestartet = $false; ExitCode = $r.ExitCode; Meldung = 'Der neue Stand war unvollstaendig, der alte laeuft weiter' }
+            }
+            $r
         } catch {
             @{ Gestartet = $false; ExitCode = $null; Meldung = "Nicht geladen: $($_.Exception.Message)" }
         }
