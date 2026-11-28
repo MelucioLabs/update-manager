@@ -168,7 +168,7 @@ $script:GuiTabelleDe = @{
     "selbst_wird_geladen"    = "Wird geladen und installiert …"
     "selbst_nicht_installiert_format" = "Nicht installiert: {0}. Die bisherige Version bleibt."
     "selbst_keine_antwort"   = "keine Antwort"
-
+    "selbst_repariert"       = "Ein abgebrochenes Update wurde repariert; der alte Stand läuft wieder."
     # Knopfreihe unten
     "schliessen"             = "Schließen"
     "nur_nachsehen"          = "Nur nachsehen"
@@ -311,6 +311,7 @@ $script:GuiTabelleEn = @{
     "selbst_wird_geladen"    = "Being downloaded and installed …"
     "selbst_nicht_installiert_format" = "Not installed: {0}. Your current version stays."
     "selbst_keine_antwort"   = "no answer"
+    "selbst_repariert"       = "An interrupted update was repaired; the previous version is running again."
 
     # Button row at the bottom
     "schliessen"             = "Close"

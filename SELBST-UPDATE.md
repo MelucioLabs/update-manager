@@ -121,6 +121,17 @@ Fassung gibt.
   beschreibbaren Ordner (`%ProgramData%\UpdateManager\setup\`) laden.
 - **Rückweg**: Scheitert das Setup, bleibt die alte Fassung stehen (Inno Setup
   ersetzt erst am Ende). Das Protokoll bekommt den Exit-Code.
+- **Abbruchsicherung** (Chip vom 28.11.2026, Feldtest: Selbst-Update hatte den
+  Installationsordner geleert und starb an der Rechte-Frage — die App war weg,
+  der Nutzer sah nur „startet kurz und beendet sich direkt“): Bevor das Setup
+  etwas ersetzen darf, sichert `Sichere-AltenStand` den ganzen Stand des
+  Installationsordners nach `%ProgramData%\UpdateManager\selbst-update\` und
+  legt dort das Merkmal `selbst-update-kopie.json` ab (außerhalb des
+  Installationsordners, damit es jeden Abbruch überlebt). Nach dem Setup prüft
+  `Pruefe-NeuenStand`, ob der neue Stand vollständig ist; ist er es nicht,
+  spielt `Stelle-AltenStandWiederHer` den gesicherten Stand zurück. Startet das
+  Fenster danach neu, richtet `Repariere-AbgebrocheneKopie` eine halbe Kopie
+  wieder her und meldet es in der Statuszeile. Geprobt in Abschnitt 11b.
 
 ## Was noch fehlt
 

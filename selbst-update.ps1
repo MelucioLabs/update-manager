@@ -325,3 +325,193 @@ function Installiere-Setup {
         if ($strom) { $strom.Dispose() }
     }
 }
+
+# ── Abbruchsicherung (Chip vom 28.11.2026) ──────────────────────────────────
+# Regel: Niemals loeschen oder ersetzen, bevor die neuen Dateien vollstaendig
+# geladen und geprueft sind, und der alte Stand bleibt bei jedem Abbruch
+# vollstaendig laufen. Das Merkmal liegt bewusst AUSSERHALB des
+# Installationsordners: Stirbt der Lauf mitten in der Kopie, stellt der
+# naechste Start den alten Stand wieder her, bevor die Oberflaeche etwas anfasst.
+
+function Schreibe-KopieMerkmal {
+    # Das Merkmal wird erst nebenan geschrieben und dann benannt: Stirbt der
+    # Lauf beim Schreiben, bleibt das alte Merkmal ganz - oder es fehlt ganz.
+    param([string]$Pfad, $Inhalt)
+    $neu = "$Pfad.neu"
+    if (Test-Path -LiteralPath $neu) {
+        $rest = Get-Item -LiteralPath $neu -Force
+        if ($rest.PSIsContainer -or ($rest.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Platz fuer das Merkmal ist belegt: $neu"
+        }
+        Remove-Item -LiteralPath $neu -Force
+    }
+    $Inhalt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $neu -Encoding UTF8
+    Move-Item -LiteralPath $neu -Destination $Pfad -Force
+}
+
+function Sichere-AltenStand {
+    <#
+        Kopiert den ganzen Stand des Zielordners in einen eigenen
+        Sicherungsordner und schreibt das Merkmal des laufenden
+        Selbst-Updates (Status "gestartet"). Wirft bei jedem Fehler: Der
+        Aufrufer bricht dann ab, BEVOR irgendetwas ersetzt wird.
+    #>
+    param([string]$ZielOrdner, [string]$ArbeitsOrdner)
+    if (-not (Test-Path -LiteralPath $ZielOrdner)) { throw "Zielordner fehlt: $ZielOrdner" }
+    if (-not (Test-Path -LiteralPath $ArbeitsOrdner)) { New-Item -ItemType Directory -Path $ArbeitsOrdner -Force | Out-Null }
+    # Reste frueherer Laeufe weg, Links dabei nicht verfolgen: Das neue
+    # Merkmal ersetzt das alte, aeltere alt-Ordner sind damit wertlos.
+    foreach ($alt in @(Get-ChildItem -LiteralPath $ArbeitsOrdner -Filter 'alt-*' -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($alt.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        Remove-Item -LiteralPath $alt.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $sicherung = Join-Path $ArbeitsOrdner ('alt-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $sicherung -Force | Out-Null
+    $dateien = @()
+    foreach ($d in @(Get-ChildItem -LiteralPath $ZielOrdner -File -Force)) {
+        Copy-Item -LiteralPath $d.FullName -Destination (Join-Path $sicherung $d.Name) -Force
+        $dateien += $d.Name
+    }
+    Schreibe-KopieMerkmal -Pfad (Join-Path $ArbeitsOrdner 'selbst-update-kopie.json') -Inhalt ([ordered]@{
+        angelegt  = [datetime]::UtcNow.ToString('o')
+        status    = 'gestartet'
+        ziel      = "$ZielOrdner"
+        sicherung = "$sicherung"
+        dateien   = $dateien
+    })
+    return @{ Sicherung = $sicherung; Dateien = $dateien }
+}
+
+function Pruefe-NeuenStand {
+    # Grobe Pruefe nach einem Setup mit ExitCode 0: Jede gesicherte Datei ist
+    # wieder da und nicht leer. Sie entscheidet NICHT ueber den Inhalt - eine
+    # verstümmelte, aber nicht leere Datei geht hier durch (Pruefer, Mittel-
+    # Fund). Deshalb gilt sie nur neben ExitCode 0; jeder andere Ausgang
+    # restauriert, ohne diese Pruefe zu fragen (Sichere-NachSetup).
+    param([string]$ZielOrdner, [string[]]$Erwartete)
+    foreach ($n in $Erwartete) {
+        if ([string]::IsNullOrWhiteSpace($n)) { return $false }
+        $p = Join-Path $ZielOrdner $n
+        if (-not (Test-Path -LiteralPath $p)) { return $false }
+        if ((Get-Item -LiteralPath $p -Force).Length -le 0) { return $false }
+    }
+    return $true
+}
+
+function Test-DateiGleich {
+    # Inhalt statt Existenz (Pruefer, Mittel-Fund): gleiche Laenge UND
+    # gleicher SHA-256. Eine Datei, die nur existiert, gilt als anders.
+    param([string]$A, [string]$B)
+    if (-not (Test-Path -LiteralPath $A)) { return $false }
+    if (-not (Test-Path -LiteralPath $B)) { return $false }
+    $a = Get-Item -LiteralPath $A -Force
+    $b = Get-Item -LiteralPath $B -Force
+    if ($a.Length -ne $b.Length) { return $false }
+    if ($a.Length -eq 0) { return $true }
+    return ((Get-FileHash -LiteralPath $A -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $B -Algorithm SHA256).Hash)
+}
+
+function Stelle-AltenStandWiederHer {
+    <#
+        Spielt die genannten Dateien aus der Sicherung zurueck. Rein
+        Dateiarbeit; wirft nicht: Ein Rest bleibt stehen, statt den Start
+        der Oberflaeche zu blockieren.
+    #>
+    param([string]$SicherungsOrdner, [string]$ZielOrdner, [string[]]$Dateien)
+    $gestellt = 0
+    foreach ($n in $Dateien) {
+        $q = Join-Path $SicherungsOrdner $n
+        if (-not (Test-Path -LiteralPath $q)) { continue }
+        Copy-Item -LiteralPath $q -Destination (Join-Path $ZielOrdner $n) -Force
+        $gestellt++
+    }
+    return $gestellt
+}
+
+function Sichere-NachSetup {
+    <#
+        Die Entscheidung nach dem Setup (Pruefer, Mittel-Fund): Nur
+        ExitCode 0 UND die grobe Pruefe lassen den neuen Stand gelten
+        (Merkmal auf "fertig"). JEDER andere Ausgang - Abbruch, Fehlercode,
+        fehlende Datei, fehlender Exit-Code - spielt den alten Stand
+        zurueck, ohne der Pruefe zu vertrauen. Gibt @{ Ok; Meldung }
+        zurueck und wirft nicht.
+    #>
+    param([string]$ZielOrdner, [string]$ArbeitsOrdner, $Sicherung, $ExitCode)
+    try {
+        if ($Sicherung -and "$ExitCode" -eq '0' -and
+            (Pruefe-NeuenStand -ZielOrdner $ZielOrdner -Erwartete @($Sicherung.Dateien))) {
+            $m = Join-Path $ArbeitsOrdner 'selbst-update-kopie.json'
+            if (Test-Path -LiteralPath $m) {
+                try {
+                    $alt = Get-Content -LiteralPath $m -Raw -Encoding UTF8 | ConvertFrom-Json
+                    Schreibe-KopieMerkmal -Pfad $m -Inhalt ([ordered]@{
+                        angelegt  = "$($alt.angelegt)"; status = 'fertig'; ziel = "$($alt.ziel)"
+                        sicherung = "$($alt.sicherung)"; dateien = @($alt.dateien | ForEach-Object { "$_" })
+                    })
+                } catch { }
+            }
+            return @{ Ok = $true; Meldung = 'Installiert' }
+        }
+        $gestellt = 0
+        if ($Sicherung) {
+            $gestellt = Stelle-AltenStandWiederHer -SicherungsOrdner "$($Sicherung.Sicherung)" -ZielOrdner $ZielOrdner -Dateien @($Sicherung.Dateien)
+        }
+        return @{ Ok = $false; Meldung = "Der neue Stand war unvollstaendig, der alte laeuft wieder ($gestellt Dateien zurueck)" }
+    } catch {
+        return @{ Ok = $false; Meldung = "Nach dem Setup gescheitert: $($_.Exception.Message)" }
+    }
+}
+
+function Raeume-KopieAuf {
+    # Merkmal und Sicherung weg; nur eigene Namen, Links nicht verfolgen.
+    param([string]$ArbeitsOrdner, [string]$Sicherung = '')
+    $merkmal = Join-Path $ArbeitsOrdner 'selbst-update-kopie.json'
+    if (Test-Path -LiteralPath $merkmal) { Remove-Item -LiteralPath $merkmal -Force -ErrorAction SilentlyContinue }
+    if ($Sicherung -and (Test-Path -LiteralPath $Sicherung)) {
+        $s = Get-Item -LiteralPath $Sicherung -Force
+        if (-not ($s.PSIsContainer -or ($s.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            Remove-Item -LiteralPath $Sicherung -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Repariere-AbgebrocheneKopie {
+    <#
+        Beim naechsten Start: Steht noch ein Merkmal mit Status "gestartet",
+        war das Selbst-Update nie bestätigt. Dann gilt nur, was inhaltlich
+        mit der Sicherung uebereinstimmt; alles andere - fehlend ODER
+        verstümmelt - kommt aus der Sicherung zurueck. Ein Setup, das eine
+        Datei bewusst entfernt hat, ist mit Status "fertig" markiert und
+        wird hier nicht angetastet. Gibt @{ Repariert; Meldung } zurueck
+        und wirft nie.
+    #>
+    param([string]$ZielOrdner, [string]$ArbeitsOrdner)
+    $merkmal = Join-Path $ArbeitsOrdner 'selbst-update-kopie.json'
+    if (-not (Test-Path -LiteralPath $merkmal)) { return @{ Repariert = $false; Meldung = '' } }
+    try {
+        $m = Get-Content -LiteralPath $merkmal -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ("$($m.status)" -eq 'fertig') {
+            # Das Setup ist durch und geprueft: nur aufräumen.
+            Raeume-KopieAuf -ArbeitsOrdner $ArbeitsOrdner -Sicherung "$($m.sicherung)"
+            return @{ Repariert = $false; Meldung = '' }
+        }
+        if (-not $m.sicherung) {
+            Raeume-KopieAuf -ArbeitsOrdner $ArbeitsOrdner
+            return @{ Repariert = $false; Meldung = '' }
+        }
+        $zurueck = @()
+        foreach ($n in @($m.dateien | ForEach-Object { "$_" })) {
+            if (-not (Test-DateiGleich (Join-Path $ZielOrdner $n) (Join-Path "$($m.sicherung)" $n))) { $zurueck += $n }
+        }
+        if ($zurueck.Count -eq 0) {
+            Raeume-KopieAuf -ArbeitsOrdner $ArbeitsOrdner -Sicherung "$($m.sicherung)"
+            return @{ Repariert = $false; Meldung = '' }
+        }
+        $gestellt = Stelle-AltenStandWiederHer -SicherungsOrdner "$($m.sicherung)" -ZielOrdner $ZielOrdner -Dateien $zurueck
+        Raeume-KopieAuf -ArbeitsOrdner $ArbeitsOrdner -Sicherung "$($m.sicherung)"
+        return @{ Repariert = $true; Meldung = "Selbst-Update wurde abgebrochen, der alte Stand ($gestellt Dateien) laeuft wieder" }
+    } catch {
+        return @{ Repariert = $false; Meldung = $_.Exception.Message }
+    }
+}

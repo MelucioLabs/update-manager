@@ -1753,6 +1753,41 @@ if (-not (Test-Path $SelbstUpdate)) {
     } catch { Schlecht "update-config.json: selbstUpdate nicht lesbar" }
 }
 
+# ── 11b. Abbruchsicherung: halbe Kopie wird zum naechsten Start repariert ───
+# (Chip vom 28.11.2026: Bei jedem Abbruch bleibt der alte Stand vollstaendig
+# laufen; der naechste Start richtet eine halbe Kopie wieder her.)
+$abbruchFund = @(& {
+    . $SelbstUpdate
+    $r = New-Object System.Collections.Generic.List[string]
+    $ziel    = Join-Path ([IO.Path]::GetTempPath()) ("um-probe-app-" + [guid]::NewGuid().ToString('N'))
+    $arbeit  = Join-Path $ziel 'arbeit'
+    New-Item -ItemType Directory -Path (Join-Path $ziel 'app') -Force | Out-Null
+    New-Item -ItemType Directory -Path $arbeit -Force | Out-Null
+    try {
+        Set-Content -LiteralPath (Join-Path $ziel 'app\gui.ps1') -Value 'alt'
+        Set-Content -LiteralPath (Join-Path $ziel 'app\kern.ps1') -Value 'alt'
+        $s = Sichere-AltenStand -ZielOrdner (Join-Path $ziel 'app') -ArbeitsOrdner $arbeit
+        if (-not ($s -and $s.Sicherung)) { $r.Add('Sichere-AltenStand liefert keine Sicherung') }
+        if (-not (Test-Path -LiteralPath (Join-Path $s.Sicherung 'gui.ps1'))) { $r.Add('Sicherung fehlt gui.ps1') }
+        # Halbe Kopie: eine Datei fehlt -> Reparatur bringt sie zurueck.
+        Remove-Item -LiteralPath (Join-Path $ziel 'app\gui.ps1') -Force
+        $rep = Repariere-AbgebrocheneKopie -ZielOrdner (Join-Path $ziel 'app') -ArbeitsOrdner $arbeit
+        if (-not $rep.Repariert) { $r.Add('halbe Kopie wurde nicht repariert') }
+        if (-not (Test-Path -LiteralPath (Join-Path $ziel 'app\gui.ps1'))) { $r.Add('Reparatur stellt gui.ps1 nicht wieder her') }
+        if ((Get-Content -LiteralPath (Join-Path $ziel 'app\gui.ps1') -Raw).Trim() -ne 'alt') { $r.Add('Reparatur stellt nicht den alten Inhalt wieder her') }
+        # Ohne Merkmal tut die Reparatur nichts und wirft nicht.
+        $still = Repariere-AbgebrocheneKopie -ZielOrdner (Join-Path $ziel 'app') -ArbeitsOrdner (Join-Path $arbeit 'leer')
+        if ($still.Repariert) { $r.Add('ohne Merkmal wurde trotzdem repariert') }
+    } catch {
+        $r.Add("Abbruchsicherung wirft: $($_.Exception.Message)")
+    } finally {
+        Remove-Item -LiteralPath $ziel -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    return $r
+})
+if ($abbruchFund.Count -eq 0) { Melde 'ok' "Abbruchsicherung: Sichern, Pruefen und Reparieren bestehen" }
+else { foreach ($l in $abbruchFund) { Schlecht "Abbruchsicherung: $l" } }
+
 # ── 12. Protokoll-Ansicht und Ergebniskarte (protokoll-ansicht.ps1) ─────────
 #
 # Die Datei universal-update-manager.log bleibt chronologischer Text; die
