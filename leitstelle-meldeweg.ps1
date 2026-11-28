@@ -33,8 +33,16 @@ function Send-TafelMeldung {
     param(
         [string]$Text,
         [string]$Thema = 'update-manager',
-        [string]$Bezug = ''
+        [string]$Bezug = '',
+        [switch]$Live
     )
+
+    # ZWEITE SCHLIESSE, VOR ALLEM ANDEREN (Vorfall 28.11.2026): Ohne
+    # ausdrueckliches -Live geht NICHTS ans Netz - auch nicht zum Testen.
+    # Regel von Leiti: Probe-Versuche landen nie auf der live Tafel. Ohne
+    # -Live verhaelt sich der Aufruf wie ein nicht erreichbarer Host
+    # (Rueckgabe $false, der Aufrufer faellt auf den zweiten Weg zurueck).
+    if (-not $Live) { return $false }
 
     if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
     $token = ''

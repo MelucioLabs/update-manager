@@ -920,7 +920,9 @@ function Send-Fehlermeldung {
     }
     # WEG 1: die Tafel im Portal (wie die Wachen sie beschreiben). Ging sie
     # nicht (kein ssh, kein Token), bleibt der alte ntfy-Kanal als zweiter Weg.
-    if (Send-TafelMeldung -Text $text.ToString().TrimEnd()) { return $true }
+    # -Live ist Pflicht: nur dieser eine Aufruf ist der echte Weg; alles
+    # andere (Proben, Tests) bleibt ohne das Flag im Trockenen.
+    if (Send-TafelMeldung -Text $text.ToString().TrimEnd() -Live) { return $true }
     return (Send-Meldung -Titel $T['fehler_melden_titel'] -Text $text.ToString().TrimEnd())
 }
 

@@ -2110,6 +2110,15 @@ function Send-Meldung {
     `$script:Gesendet10 = [pscustomobject]@{ Titel = `$Titel; Text = `$Text }
     return `$true
 }
+`$script:TafelAufzeichnung = @()
+# Attrappe statt Netz (Vorfall 28.11.2026, Regel von Leiti): Probe-Versuche
+# gehen NIE auf die live Tafel. Die Attrappe zeichnet nur auf und meldet
+# "Tafel nicht erreichbar" - der Weg faellt dann auf die ntfy-Attrappe unten.
+function Send-TafelMeldung {
+    param([string]`$Text, [string]`$Thema = 'update-manager', [string]`$Bezug = '', [switch]`$Live)
+    `$script:TafelAufzeichnung += [pscustomobject]@{ Text = `$Text; Thema = `$Thema; Bezug = `$Bezug; Live = [bool]`$Live }
+    return `$false
+}
 $fn10
 
 # 10a Maskierung
@@ -2178,6 +2187,14 @@ Set-Content -Path `$LogFile -Value '[2026-11-28 04:00:00] [ERROR] C:\Users\elke:
             } elseif ($MitLogText10 -notmatch '<maskiert>') {
                 Schlecht "Fehlermeldung mit Protokoll enthaelt keine Protokollzeile: '$MitLogText10'"
             } else { Melde 'ok' 'Fehlermeldung mit Protokoll: Zeilen kommen an und sind maskiert' }
+
+            # 10e Tafel-Transport: die Probe geht NIE live (Vorfall 28.11.2026).
+            # Die Attrappe ist file-los; laege hier die echte Datei, wuerde
+            # die Probe wieder aufs Netz gehen.
+            $tafelBefehl10 = Get-Command Send-TafelMeldung -ErrorAction SilentlyContinue
+            if (-not $tafelBefehl10 -or $tafelBefehl10.ScriptBlock.File) {
+                Schlecht 'Tafel: in der Probe ist die echte Verdrahtung aktiv statt der Attrappe'
+            } else { Melde 'ok' 'Tafel: die Probe spricht nur mit der Attrappe, nie mit dem Netz' }
         } catch {
             Schlecht "App-Log/Fehlermeldung: Probe fiel um ($($_.Exception.Message))"
         } finally {
@@ -2196,6 +2213,14 @@ Set-Content -Path `$LogFile -Value '[2026-11-28 04:00:00] [ERROR] C:\Users\elke:
             Melde 'ok' 'Meldeweg: Tafel im Portal ist Weg 1, ntfy bleibt zweiter Weg'
         } else {
             Schlecht 'Meldeweg: Portal-Weg fehlt oder ntfy ist abgeschaltet statt zweiter Weg'
+        }
+        # Gegenprobe gegen das Zurueckfallen (Vorfall 28.11.2026): der echte
+        # Tafel-Aufruf im Kern MUSS -Live tragen; ohne das Flag geht nichts
+        # ans Netz, und die Probe haelt das hier fest.
+        if ($kernText10 -notmatch 'Send-TafelMeldung -Text[^\r\n]*-Live') {
+            Schlecht 'Tafel-Transport: der Aufruf im Kern traegt kein -Live'
+        } else {
+            Melde 'ok' 'Tafel-Transport nur mit ausdruecklichem -Live'
         }
         if (Test-Path $Gui) {
             $guiText10 = Get-Content $Gui -Raw
