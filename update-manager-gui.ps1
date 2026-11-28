@@ -1308,11 +1308,26 @@ function Schreibe-GuiKennung {
     try {
         $ordner = Split-Path $GuiPidDatei
         if (-not (Test-Path $ordner)) { New-Item -ItemType Directory -Force -Path $ordner | Out-Null }
-        Set-Content -LiteralPath $GuiPidDatei -Value $PID -Encoding ASCII
+        # Mit Zeitstempel: Der Starter (GuiLaeuft im .vbs) prueft daran, ob
+        # der Prozess mit dieser PID wirklich DIESE Anmeldung ist und nicht
+        # ein spaeter gestarteter fremder Prozess mit wiederverwendeter PID
+        # (Feldfund 28.11.2026: stiller Abbruch des Starters, "startet kurz
+        # und beendet sich direkt").
+        Set-Content -LiteralPath $GuiPidDatei -Value "$PID|$(Get-Date -Format o)" -Encoding ASCII
     } catch { }
 }
 function Entferne-GuiKennung {
-    try { if (Test-Path -LiteralPath $GuiPidDatei) { Remove-Item -LiteralPath $GuiPidDatei -Force } } catch { }
+    # Nur die EIGENE Kennung wegnehmen (Feldfund 28.11.2026): Bei einem
+    # Neustart aus dem Fenster (Sprachwechsel, Selbst-Update) schreibt die
+    # Nachfolge-Instanz die Datei schon neu, BEVOR der Vorgaenger fertig
+    # ist. Wer blind loescht, nimmt dem Lebenden die Kennung, und der
+    # Starter haelt das Fenster spaeter fuer tot - oder fuer einen fremden
+    # Prozess mit wiederverwendeter PID.
+    try {
+        if (-not (Test-Path -LiteralPath $GuiPidDatei)) { return }
+        $eigene = ((Get-Content -LiteralPath $GuiPidDatei -TotalCount 1) -split '\|')[0]
+        if ("$eigene".Trim() -eq "$PID") { Remove-Item -LiteralPath $GuiPidDatei -Force }
+    } catch { }
 }
 $fenster.Add_Closed({ Entferne-GuiKennung })
 

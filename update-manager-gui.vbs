@@ -131,14 +131,42 @@ Function GuiLaeuft
     End If
     pid = Trim(txt.ReadLine)
     txt.Close
+    ' The pid line carries the start time after a "|". Anything after the
+    ' first pipe belongs to the timestamp, not to the pid.
+    If InStr(pid, "|") > 0 Then pid = Trim(Left(pid, InStr(pid, "|") - 1))
     If pid = "" Or Not IsNumeric(pid) Then
         Err.Clear
         On Error GoTo 0
         Exit Function
     End If
-    Set probe = wmi.ExecQuery("SELECT ProcessId, Name FROM Win32_Process WHERE ProcessId = " & pid)
+    ' PID-WIEDERVERWENDUNG (field test 28.11.2026): a dead process leaves its
+    ' pid behind and Windows hands it to a NEW process later. A plain "some
+    ' powershell.exe owns this pid" then answers YES for a stranger, and this
+    ' starter quits quietly - the manager never opens and nothing says why.
+    ' Fix: the GUI writes the file itself at start, so the file is never
+    ' OLDER than its own process. A process YOUNGER than the file inherited
+    ' the pid from someone else and is not this window. WMI datetimes are
+    ' compared as text (yyyyMMddHHmmss...), locale-independent, the file's
+    ' timestamp comes from CIM_DataFile the same way.
+    Set probe = wmi.ExecQuery("SELECT ProcessId, Name, CreationDate FROM Win32_Process WHERE ProcessId = " & pid)
+    Dim dProzess, dDatei, dateiAbfrage, f
+    dProzess = ""
+    dDatei = ""
     For Each p In probe
-        If LCase(p.Name) = "powershell.exe" Then GuiLaeuft = True
+        If LCase(p.Name) = "powershell.exe" Then
+            If Not IsNull(p.CreationDate) Then dProzess = Left(p.CreationDate, 14)
+            Set dateiAbfrage = wmi.ExecQuery("SELECT LastModified FROM CIM_DataFile WHERE Name = '" & Replace(pidDatei, "\", "\\") & "'")
+            For Each f In dateiAbfrage
+                If Not IsNull(f.LastModified) Then dDatei = Left(f.LastModified, 14)
+            Next
+            If dProzess = "" Or dDatei = "" Then
+                ' Without both timestamps no verdict is possible: keep the
+                ' old behaviour instead of blocking a real window.
+                GuiLaeuft = True
+            ElseIf dProzess <= dDatei Then
+                GuiLaeuft = True
+            End If
+        End If
     Next
     Err.Clear
     On Error GoTo 0
