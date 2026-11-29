@@ -1516,6 +1516,7 @@ function Wechsle-GuiSprache {
     # Neu bauen heisst hier neu starten (eine Fassung, ein Aufbau; einzelne
     # Texte zu tauschen vergisst drei von vier Stellen, siehe MEHRSPRACHIG.md).
     Starte-FensterNeu
+    $script:SchlussAnlass = 'automatisch'
     $fenster.Close()
 }
 
@@ -1583,8 +1584,20 @@ $fenster.Add_PreviewKeyDown({
 # ANSTOSSEN und den Runspace asynchron schliessen. Gemessen: statt 20 014 ms
 # bleiben es 1 052 ms, ohne -Wait am taskkill noch weniger; was uebrig
 # bleibt, raeumt der Hintergrund selbst auf und faellt mit dem Prozess fort.
+# Der Schluss des Fensters wird belegt (Feldfund 29.11.2026): Es starb
+# still, ohne eine Zeile ins App-Log. Automatische Schliessungen (Fenster-
+# Neustart aus dem Fenster) tragen ihren Anlass hierher; wer nur am Fenster
+# klickt, ist nutzergesteuert; kommt keine Zeile dieser Stelle, schreibt das
+# Ende des Prozesses "unbekannt".
+$script:SchlussAnlass = 'unbekannt'
+$script:SchlussZeileGeschrieben = $false
 $fenster.Add_Closing({
     $Takt.Stop()
+    $anlass = if ($script:SchlussAnlass -eq 'automatisch') { 'automatisch' } else { 'nutzergesteuert' }
+    try {
+        Add-Content -Path $LogPfad -Value ('[{0}] [GUI] [INFO] Fenster schließt (Anlass: {1})' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $anlass) -Encoding UTF8
+        $script:SchlussZeileGeschrieben = $true
+    } catch { }
     if ($Lauf.kind -gt 0) {
         try {
             Start-Process -FilePath 'taskkill.exe' -ArgumentList "/PID $($Lauf.kind) /T /F" -WindowStyle Hidden
@@ -2028,22 +2041,40 @@ function Pruefe-Neue-Fassung {
     $warten.Add_Tick({
         if (-not $handle.IsCompleted) { return }
         $warten.Stop()
+        $f = $null
         try {
             $f = $ps.EndInvoke($handle) | Select-Object -First 1
-            if ($f -and -not (Test-FassungNeuer $f.Tag $UpdaterVersion)) { $f = $null }
-            $alt = Lies-SelbstUpdateZustand $SelbstUpdateZustand
-            $aus = if ($alt -and $alt.PSObject.Properties['ausgeblendet']) { "$($alt.ausgeblendet)" } else { '' }
+        } catch {
+            # EndInvoke wirft den Fehler der Pruefkette hier im Fenster-Thread
+            # erneut (Netz weg, JSON kaputt, ein Wurf im Faden). Begrub ihn das
+            # blinde catch, blieb der Stempel auf dem alten Stand stehen
+            # (Feldfund 29.11.2026: beide Merker standen tagelang auf 26.11.).
+            try { Write-EigenesLog $_ } catch { }
+        } finally {
+            # Der Stempel gehoert in das finally: Er landet nach JEDEM
+            # beendeten Prueflauf, unabhaengig davon, ob die Abfrage abbrach
+            # oder das Fenster sich inzwischen schloss.
+            #
             # Eine aufgeraumte Netzantwort (kein Netz, Fehler) ist NICHT das
             # Ergebnis "kein Update": Schriebe man sie weg, ginge die gemerkte
             # Fassung verloren und geprueft staende auf "jetzt" - ein einzelner
             # Fehlschlag versteckte einen verfuegbaren Hinweis fuer 24 Stunden.
             # Ein Fehlschlag schreibt nur den Abfragestempel, die gemerkte
             # Fassung bleibt stehen und zeigt sich beim naechsten Oeffnen.
-            $merker = if ($f) { $f } else { Lies-GemerkteFassung $alt }
-            Schreibe-SelbstUpdateZustand $SelbstUpdateZustand $merker $aus
-            if ($f) { Zeige-NeueFassung $f $schalter }
-            else { Zeige-SelbstUpdateStatus -Schalter $schalter -Zustand (Lies-SelbstUpdateZustand $SelbstUpdateZustand) }
-        } catch { } finally { $ps.Dispose(); $rs.Dispose() }
+            try {
+                if ($f -and -not (Test-FassungNeuer $f.Tag $UpdaterVersion)) { $f = $null }
+                $alt = Lies-SelbstUpdateZustand $SelbstUpdateZustand
+                $aus = if ($alt -and $alt.PSObject.Properties['ausgeblendet']) { "$($alt.ausgeblendet)" } else { '' }
+                $merker = if ($f) { $f } else { Lies-GemerkteFassung $alt }
+                Schreibe-SelbstUpdateZustand $SelbstUpdateZustand $merker $aus
+                if ($f) { Zeige-NeueFassung $f $schalter }
+                else { Zeige-SelbstUpdateStatus -Schalter $schalter -Zustand (Lies-SelbstUpdateZustand $SelbstUpdateZustand) }
+            } catch {
+                # Auch ein Fehler beim Anzeigen darf den Stempel nicht schlucken.
+                try { Write-EigenesLog $_ } catch { }
+            }
+            try { $ps.Dispose(); $rs.Dispose() } catch { }
+        }
     }.GetNewClosure())
     $warten.Start()
 }
@@ -2119,7 +2150,13 @@ $E.BtnNeueFassung.Add_Click({
         if (-not $handle.IsCompleted) { return }
         $warten.Stop()
         $erg = $null
-        try { $erg = $ps.EndInvoke($handle) | Select-Object -First 1 } catch { }
+        try {
+            $erg = $ps.EndInvoke($handle) | Select-Object -First 1
+        } catch {
+            # Kein blindes Catch mehr: Der Fehler gehoert ins App-Log, sonst
+            # erscheint spaeter nur die pauschale "keine Antwort".
+            try { Write-EigenesLog $_ } catch { }
+        }
         $ps.Dispose(); $rs.Dispose()
         $ok = $erg -and $erg.Gestartet -and $erg.ExitCode -eq 0
         try {
@@ -2129,6 +2166,7 @@ $E.BtnNeueFassung.Add_Click({
         } catch { }
         if ($ok) {
             Starte-FensterNeu
+            $script:SchlussAnlass = 'automatisch'
             $fenster.Close()
             return
         }
@@ -2217,4 +2255,13 @@ try {
     [void]$fenster.ShowDialog()
 } finally {
     Entferne-GuiKennung
+    # Das Ende des Prozesses belegen: Steht hier nur "unbekannt", ohne dass
+    # Add_Closing eine Zeile schrieb, ist das Fenster gestorben, OHNE zu
+    # schliessen - genau der stille Absturz, der beim naechsten Mal belegt
+    # sein soll (Feldfund 29.11.2026).
+    if (-not $script:SchlussZeileGeschrieben) {
+        try {
+            Add-Content -Path $LogPfad -Value ('[{0}] [GUI] [INFO] Fenster beendet (Anlass: unbekannt)' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) -Encoding UTF8
+        } catch { }
+    }
 }
