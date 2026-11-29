@@ -520,34 +520,34 @@ $xamlText = @'
         <Grid>
           <Border x:Name="StreifenErgebnis" Width="5" HorizontalAlignment="Left" CornerRadius="11,0,0,11"
                   Background="{StaticResource SchriftLei}"/>
-          <StackPanel Margin="18,12,12,12">
-            <TextBlock x:Name="TxtIconErgebnis" Style="{StaticResource Symbol}" Text="&#xE895;"/>
-            <TextBlock x:Name="TxtZahl" Text="" FontSize="26" FontWeight="SemiBold" Margin="0,6,0,0"
+          <StackPanel Margin="18,12,12,12" HorizontalAlignment="Center">
+            <TextBlock x:Name="TxtIconErgebnis" Style="{StaticResource Symbol}" Text="&#xE895;" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="TxtZahl" Text="" FontSize="26" FontWeight="SemiBold" Margin="0,6,0,0" HorizontalAlignment="Center"
                        Foreground="{StaticResource SchriftLei}" AutomationProperties.Name="__T_ergebnis_zahl__"/>
-            <TextBlock Text="__T_updates_letzter_lauf__" FontSize="12" Foreground="{StaticResource SchriftLei}" TextWrapping="Wrap"/>
+            <TextBlock Text="__T_updates_letzter_lauf__" FontSize="12" Foreground="{StaticResource SchriftLei}" TextWrapping="Wrap" TextAlignment="Center"/>
           </StackPanel>
         </Grid>
       </Border>
-      <Button x:Name="KachelEinstellungen" Grid.Column="1" Style="{StaticResource Kachel}" Margin="0,0,10,0"
+      <Button x:Name="KachelEinstellungen" Grid.Column="2" Style="{StaticResource Kachel}"
               AutomationProperties.Name="__T_einstellungen_umschalten__">
-        <StackPanel>
-          <TextBlock Style="{StaticResource Symbol}" Text="&#xE713;"/>
+        <StackPanel HorizontalAlignment="Center">
+          <TextBlock Style="{StaticResource Symbol}" Text="&#xE713;" HorizontalAlignment="Center"/>
           <!-- Captions instead of running statistics (Chip 49, David,
                25.11.2026): the tile says WHAT it is, not how many; the
                places to read numbers live behind the tiles. -->
-          <TextBlock Text="__T_einstellungen_titel__" FontSize="20" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource Schrift}"/>
-          <TextBlock Text="__T_quellen_aktiv__" FontSize="12" Foreground="{StaticResource SchriftLei}"/>
+          <TextBlock Text="__T_einstellungen_titel__" FontSize="20" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Schrift}"/>
+          <TextBlock Text="__T_quellen_aktiv__" FontSize="12" Foreground="{StaticResource SchriftLei}" TextAlignment="Center"/>
         </StackPanel>
       </Button>
-      <Button x:Name="KachelVerlauf" Grid.Column="2" Style="{StaticResource Kachel}"
+      <Button x:Name="KachelVerlauf" Grid.Column="1" Style="{StaticResource Kachel}" Margin="0,0,10,0"
               AutomationProperties.Name="__T_verlauf_umschalten__">
-        <StackPanel>
-          <TextBlock Style="{StaticResource Symbol}" Text="&#xE81C;"/>
-          <TextBlock Text="__T_verlauf__" FontSize="20" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource Schrift}"/>
+        <StackPanel HorizontalAlignment="Center">
+          <TextBlock Style="{StaticResource Symbol}" Text="&#xE81C;" HorizontalAlignment="Center"/>
+          <TextBlock Text="__T_verlauf__" FontSize="20" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Schrift}"/>
           <!-- Tafel 584, Feldtest 596: ONE card for BOTH horizons, so the
                tile row carries a single Verlauf tile; the log lives in the
                same card, there is no second Protokolle tile. -->
-          <TextBlock Text="__T_verlauf_zeitraum__" FontSize="12" Foreground="{StaticResource SchriftLei}"/>
+          <TextBlock Text="__T_verlauf_zeitraum__" FontSize="12" Foreground="{StaticResource SchriftLei}" TextAlignment="Center"/>
         </StackPanel>
       </Button>
     </Grid>
@@ -637,8 +637,6 @@ $xamlText = @'
         <TextBlock Text="__T_selbst_titel__" FontSize="14" FontWeight="SemiBold"
                    Foreground="{StaticResource SchriftLei}" Margin="0,0,0,4"/>
         <TextBlock x:Name="TxtSelbstUpdate" Text="" FontSize="12"
-                   Foreground="{StaticResource SchriftLei}" Margin="0,3,0,0" TextWrapping="Wrap"/>
-        <TextBlock x:Name="TxtSelbstVersion" Text="" FontSize="12"
                    Foreground="{StaticResource SchriftLei}" Margin="0,3,0,0" TextWrapping="Wrap"/>
         <CheckBox x:Name="ChkSelbstPruefen" Style="{StaticResource Schalter}" Tag="&#xE895;" IsChecked="True"
                   Content="__T_schalter_selbst_pruefen__"/>
@@ -863,7 +861,7 @@ foreach ($name in @('TxtHardware','TxtLetzterLauf','LinkMelucio','ChkWinget','Ch
                     'BtnFilterAlles','BtnFilterFehler',
                     'PanelVerlauf', 'RtfProtokoll',
                     'ChkSelbstPruefen', 'BtnSpracheDe', 'BtnSpracheEn', 'TxtSelbstUpdate', 'TxtBtnStart',
-                    'TxtLetztePruefung', 'TxtSelbstVersion')) {
+                    'TxtLetztePruefung')) {
     $E[$name] = $fenster.FindName($name)
     if ($null -eq $E[$name]) { throw "Element fehlt im XAML: $name" }
 }
@@ -878,8 +876,8 @@ $E.ChkWindows.IsChecked = $GuiKonfig.Quellen['windowsUpdate']
 $E.ChkStore.IsChecked = $GuiKonfig.Quellen['microsoftStore']
 $E.ChkTreiber.IsChecked = $GuiKonfig.Quellen['treiber']
 $E.ChkSelbstPruefen.IsChecked = $GuiKonfig.Pruefung
-# Fassungsangabe im Bereich Selbst-Update (Feldtest 26.11.2026, Punkt 5).
-$E.TxtSelbstVersion.Text = ($T['selbst_version_format'] -f $UpdaterVersion)
+# Die installierte Fassung steht in der Statuszeile der Pruefung ("Version X
+# ist aktuell"); eine eigene Zeile dafuer tritt zurueck (Davids Wunsch, 29.11.2026).
 
 # Verlauf dieser Sitzung (Tafel 584): die Zeilen sammeln sich hier; die
 # zusammengelegte Karte zeigt sie als obersten Abschnitt "Diese Sitzung".
