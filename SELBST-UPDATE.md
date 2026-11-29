@@ -146,49 +146,6 @@ Fassung gibt.
 
 ## Für Erweiterer: Die Startform des Starters (Falle vom 29.11.2026)
 
-Die Erhöhung startet die Oberfläche als
-`-Command "& { Set-Location ...; & 'update-manager-gui.ps1' }"`, nicht als
-`-File` (Chip 49/52; der .vbs-Starter und die .bat teilen sich diese Form).
-In genau dieser Startform sieht ein Dispatcher-Tick, der mit
-`GetNewClosure()` an seinen Zustand gebunden wurde, weder die
-Skript-Funktionen noch die Sprachtabelle `$T`: Der Aufruf einer Funktion im
-Tick wirft "Die Benennung ... wurde nicht erkannt", und das dortige `$T[...]`
-wirft "Index auf ein NULL-Array". Unter `-File` (also in jedem
-Probe-Lauf) war davon nichts zu sehen; im echten Betrieb starb das Fenster
-daher still, und der Selbst-Update-Stempel fror ein. Gemessen am 29.11.2026,
-A/B gegen `-File` und gegen die Startform des Starters.
-
-Regel für Ticks im Fenster: kein `GetNewClosure()`. Der Tick-Körper gehört
-in eine Skript-Funktion, der Zustand des Laufs in eine `$script:`-Variable
-(so wie der Taktgeber es seit je hält; das funktioniert in beiden Startformen).
-Der Probe fährt den Selbsttest seit v3.3.15 zusätzlich in der Startform des
-Starters, damit die Falle beim nächsten Umbau sofort zuschnappt.
-
-## Für Erweiterer: Die Startform des Starters (Falle vom 29.11.2026)
-
-Die Erhöhung startet die Oberfläche als
-`-Command "& { Set-Location ...; & 'update-manager-gui.ps1' }"`, nicht als
-`-File` (Chip 49/52; der .vbs-Starter und die .bat teilen sich diese Form).
-In genau dieser Startform sieht ein Dispatcher-Tick, der mit
-`GetNewClosure()` an seinen Zustand gebunden wurde, weder die
-Skript-Funktionen noch die Sprachtabelle `$T`: Der Aufruf einer Funktion im
-Tick wirft „Die Benennung ... wurde nicht erkannt“, und das dortige
-`$T[...]` wirft „Index auf ein NULL-Array“. Unter `-File` (also in jedem
-Probe-Lauf) war davon nichts zu sehen; im echten Betrieb starb das Fenster
-daher still, und der Selbst-Update-Stempel fror ein. Gemessen am 29.11.2026,
-A/B gegen `-File` und gegen die Startform des Starters, mit Reproduktion
-in der Kopie.
-
-Regel für Ticks im Fenster: kein `GetNewClosure()`. Der Tick-Körper gehört
-in eine Skript-Funktion, der Zustand des Laufs in eine `$script:`-Variable
-(so wie der Taktgeber es seit je hält; das funktioniert in beiden
-Startformen). Der Probe fährt den Selbsttest seit v3.3.15 zusätzlich in der
-Startform des Starters, damit die Falle beim nächsten Umbau sofort
-zuschnappt. Sicherung für alles Unerwartete: `Dispatcher.UnhandledException`
-belegt Abbrüche im App-Log und hält das Fenster offen.
-
-## Für Erweiterer: Die Startform des Starters (Falle vom 29.11.2026)
-
 Die Erhöhung startet die Oberfläche seit Chip 49/52 als
 `-Command "& { Set-Location ...; & 'update-manager-gui.ps1' }"`, nicht als
 `-File` (.vbs und .bat teilen sich diese Form; `-File` mit Erhöhung starb
