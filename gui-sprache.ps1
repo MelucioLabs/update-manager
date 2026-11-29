@@ -75,7 +75,7 @@ $script:GuiTabelleDe = @{
     # Statuszeile waehrend eines Laufs
     "status_laeuft"           = "Läuft …"
     "status_sieht_nach"       = "Sieht nach …"
-    "status_dauert"           = "Das dauert einige Minuten."
+    "status_dauert"           = "Nachsehen meist unter einer Minute; Aktualisieren länger."
     "status_nichts_ausgewaehlt" = "Nichts ausgewählt."
     "status_fehlgeschlagen"   = "Fehlgeschlagen. Einzelheiten oben."
     "status_anzeige_gestoert_format" = "Anzeige gestört: {0}"
@@ -217,7 +217,7 @@ $script:GuiTabelleEn = @{
     # Status line during a run
     "status_laeuft"           = "Running …"
     "status_sieht_nach"       = "Checking …"
-    "status_dauert"           = "This takes a few minutes."
+    "status_dauert"           = "Checking usually takes under a minute; updating takes longer."
     "status_nichts_ausgewaehlt" = "Nothing selected."
     "status_fehlgeschlagen"   = "Failed. Details above."
     "status_anzeige_gestoert_format" = "Display trouble: {0}"
