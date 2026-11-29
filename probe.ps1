@@ -498,6 +498,22 @@ if (Test-Path $Gui) {
             Schlecht "Nachladen kommt nicht an: $($stR.Aus -join ' / ')"
         }
 
+        # STARTART DES STARTERS (Feldfund 29.11.2026): Die .vbs und die .bat
+        # starten die GUI als -Command "& { ...; & 'gui.ps1' }", nicht per
+        # -File. In genau dieser Startform sieht ein GetNewClosure-Tick weder
+        # Skript-Funktionen noch die Sprachtabelle $T: Der Tick des Nebenher-
+        # Ladens warf erst "Die Benennung ... wurde nicht erkannt", dann
+        # "Index auf ein NULL-Array", und das Fenster starb still, waehrend
+        # der Kern-Lauf als Kind weiterlief. Unter -File (alle Blindtests
+        # oben) war davon nichts zu sehen - deshalb faehrt derselbe
+        # Selbsttest jetzt auch in der Startform des Starters.
+        $starterForm = Rufe-Gui -GuiArgumente @('-Command', "& { & '$Gui' -Selbsttest }")
+        if ($starterForm.Code -eq 0) {
+            Melde 'ok' "Nachladen kommt auch in der Startart des Starters an (-Command): $(($starterForm.Aus | Select-Object -First 1))"
+        } else {
+            Schlecht "Nachladen scheitert in der Startart des Starters (-Command): $($starterForm.Aus -join ' / ')"
+        }
+
         # Beide Sprachen (Davids Wunsch, 25.11.2026): Das Fenster baut sich auch
         # auf Englisch, und die Stichprobe liest die Kern-Texte am sichtbarsten
         # Ort: der Primaer-Knopf und die Bereit-Zeile. Das linke Feld nach dem

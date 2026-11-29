@@ -1589,6 +1589,27 @@ $fenster.Add_PreviewKeyDown({
 # Neustart aus dem Fenster) tragen ihren Anlass hierher; wer nur am Fenster
 # klickt, ist nutzergesteuert; kommt keine Zeile dieser Stelle, schreibt das
 # Ende des Prozesses "unbekannt".
+# Ein Abbruch im Fenster-Thread darf das Fenster NICHT mehr still sterben
+# lassen (Feldfund 29.11.2026): "Index auf ein NULL-Array" in einem Tick
+# beendete den ganzen Prozess - ohne Add_Closing, ohne Zeile im App-Log,
+# waehrend der Kern-Lauf als Kind weiterlief. Der Haken belegt den Abbruch
+# mit Anlass und Fundstelle im App-Log und haelt das Fenster offen.
+$fenster.Dispatcher.add_UnhandledException({
+    param($absender, $ereignis)
+    $herkunft = ''
+    try {
+        for ($i = 0; $i -lt $Error.Count; $i++) {
+            if ([object]::ReferenceEquals($Error[$i].Exception, $ereignis.Exception)) {
+                $herkunft = ("$($Error[$i].InvocationInfo.PositionMessage)" -replace '\s+', ' ').Trim()
+                break
+            }
+        }
+    } catch { }
+    try {
+        Add-Content -Path $LogPfad -Value ('[{0}] [GUI] [ERROR] Abbruch im Fenster: {1}{2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $ereignis.Exception.Message, $(if ($herkunft) { " | $herkunft" } else { '' })) -Encoding UTF8
+    } catch { }
+    $ereignis.Handled = $true
+})
 $script:SchlussAnlass = 'unbekannt'
 $script:SchlussZeileGeschrieben = $false
 $fenster.Add_Closing({
@@ -1939,7 +1960,15 @@ function Lies-LetztenLauf {
 # Jetzt laeuft beides in einem eigenen Faden, und die Zeilen fuellen sich,
 # wenn die Antwort da ist. Zurueck ins Fenster geht es ueber den Dispatcher:
 # Auf ein WPF-Element darf nur sein eigener Faden schreiben.
+# Zustand der Ticks aus einem eigenen Faden (kein GetNewClosure mehr, siehe
+# Ende-NebenherLaden): solange ein Lauf unterwegs ist, steht hier Ps, Rs,
+# Handle, Warten - sonst $null.
+$script:NebenherZustand = $null
+$script:FassungZustand = $null
+$script:InstallZustand = $null
+
 function Lade-Nebenher {
+    if ($script:NebenherZustand) { return }   # ein Lauf nebenher reicht
     $E.TxtLetzterLauf.Text = Lies-LetztenLauf $LogPfad   # liest nur Dateiende, schnell
     $E.TxtAufgabe.Text = $T['aufgabe_bekannt']
 
@@ -1970,25 +1999,41 @@ function Lade-Nebenher {
     # Ein Takt statt eines Rueckrufs: Ein `Add_InvocationStateChanged` liefe im
     # fremden Faden, und von dort aus ans Fenster zu greifen ist genau der
     # Fehler, den dieser Umbau vermeiden soll.
+    #
+    # KEIN GetNewClosure im Tick (Feldfund 29.11.2026): Ein Tick als Closure
+    # sieht beim Start ueber den Starter (-Command "& { ...; & 'gui.ps1' }",
+    # .vbs und .bat) weder Skript-Funktionen noch $T - der Lauf von
+    # Zeige-Aufgabe warf "Die Benennung ... wurde nicht erkannt", das Catch
+    # darauffolgend "Index auf ein NULL-Array", und das Fenster starb still.
+    # Der Tick bleibt ein schlichter Skriptblock wie beim Takt; der Zustand
+    # des Laufs liegt in $script:NebenherZustand.
+    $script:NebenherZustand = @{ Ps = $ps; Rs = $rs; Handle = $handle; Warten = $null }
     $warten = New-Object System.Windows.Threading.DispatcherTimer
     $warten.Interval = [TimeSpan]::FromMilliseconds(150)
-    $warten.Add_Tick({
-        if (-not $handle.IsCompleted) { return }
-        $warten.Stop()
-        try {
-            $ergebnis = $ps.EndInvoke($handle) | Select-Object -First 1
-            if ($ergebnis) {
-                $E.TxtHardware.Text = $ergebnis.Hardware
-                $a = if ($ergebnis.AufgabeJson) { $ergebnis.AufgabeJson | ConvertFrom-Json } else { $null }
-                Zeige-Aufgabe $a
-            }
-        } catch {
-            $E.TxtHardware.Text = $T['hardware_fehler']
-        } finally {
-            $ps.Dispose(); $rs.Dispose()
-        }
-    }.GetNewClosure())
+    $warten.Add_Tick({ Ende-NebenherLaden })
+    $script:NebenherZustand.Warten = $warten
     $warten.Start()
+}
+
+function Ende-NebenherLaden {
+    $n = $script:NebenherZustand
+    if (-not $n -or -not $n.Handle.IsCompleted) { return }
+    $n.Warten.Stop()
+    $script:NebenherZustand = $null
+    try {
+        $ergebnis = $n.Ps.EndInvoke($n.Handle) | Select-Object -First 1
+        if ($ergebnis) {
+            $E.TxtHardware.Text = $ergebnis.Hardware
+            $a = if ($ergebnis.AufgabeJson) { $ergebnis.AufgabeJson | ConvertFrom-Json } else { $null }
+            Zeige-Aufgabe $a
+        }
+    } catch {
+        # Kein blindes Catch mehr: Der Fehler gehoert ins App-Log (PR 2).
+        try { Write-EigenesLog $_ } catch { }
+        try { $E.TxtHardware.Text = $T['hardware_fehler'] } catch { }
+    } finally {
+        try { $n.Ps.Dispose(); $n.Rs.Dispose() } catch { }
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -2036,47 +2081,55 @@ function Pruefe-Neue-Fassung {
     $ps.Runspace = $rs
     [void]$ps.AddScript({ . $Modul; Frage-NeuesteFassung $Ist })
     $handle = $ps.BeginInvoke()
+    # Kein GetNewClosure im Tick (siehe Ende-NebenherLaden): Der Zustand des
+    # Laufs liegt in $script:FassungZustand.
+    $script:FassungZustand = @{ Ps = $ps; Rs = $rs; Handle = $handle; Warten = $null; Schalter = $schalter }
     $warten = New-Object System.Windows.Threading.DispatcherTimer
     $warten.Interval = [TimeSpan]::FromMilliseconds(300)
-    $warten.Add_Tick({
-        if (-not $handle.IsCompleted) { return }
-        $warten.Stop()
-        $f = $null
-        try {
-            $f = $ps.EndInvoke($handle) | Select-Object -First 1
-        } catch {
-            # EndInvoke wirft den Fehler der Pruefkette hier im Fenster-Thread
-            # erneut (Netz weg, JSON kaputt, ein Wurf im Faden). Begrub ihn das
-            # blinde catch, blieb der Stempel auf dem alten Stand stehen
-            # (Feldfund 29.11.2026: beide Merker standen tagelang auf 26.11.).
-            try { Write-EigenesLog $_ } catch { }
-        } finally {
-            # Der Stempel gehoert in das finally: Er landet nach JEDEM
-            # beendeten Prueflauf, unabhaengig davon, ob die Abfrage abbrach
-            # oder das Fenster sich inzwischen schloss.
-            #
-            # Eine aufgeraumte Netzantwort (kein Netz, Fehler) ist NICHT das
-            # Ergebnis "kein Update": Schriebe man sie weg, ginge die gemerkte
-            # Fassung verloren und geprueft staende auf "jetzt" - ein einzelner
-            # Fehlschlag versteckte einen verfuegbaren Hinweis fuer 24 Stunden.
-            # Ein Fehlschlag schreibt nur den Abfragestempel, die gemerkte
-            # Fassung bleibt stehen und zeigt sich beim naechsten Oeffnen.
-            try {
-                if ($f -and -not (Test-FassungNeuer $f.Tag $UpdaterVersion)) { $f = $null }
-                $alt = Lies-SelbstUpdateZustand $SelbstUpdateZustand
-                $aus = if ($alt -and $alt.PSObject.Properties['ausgeblendet']) { "$($alt.ausgeblendet)" } else { '' }
-                $merker = if ($f) { $f } else { Lies-GemerkteFassung $alt }
-                Schreibe-SelbstUpdateZustand $SelbstUpdateZustand $merker $aus
-                if ($f) { Zeige-NeueFassung $f $schalter }
-                else { Zeige-SelbstUpdateStatus -Schalter $schalter -Zustand (Lies-SelbstUpdateZustand $SelbstUpdateZustand) }
-            } catch {
-                # Auch ein Fehler beim Anzeigen darf den Stempel nicht schlucken.
-                try { Write-EigenesLog $_ } catch { }
-            }
-            try { $ps.Dispose(); $rs.Dispose() } catch { }
-        }
-    }.GetNewClosure())
+    $warten.Add_Tick({ Ende-FassungsPruefung })
+    $script:FassungZustand.Warten = $warten
     $warten.Start()
+}
+
+function Ende-FassungsPruefung {
+    $n = $script:FassungZustand
+    if (-not $n -or -not $n.Handle.IsCompleted) { return }
+    $n.Warten.Stop()
+    $script:FassungZustand = $null
+    $f = $null
+    try {
+        $f = $n.Ps.EndInvoke($n.Handle) | Select-Object -First 1
+    } catch {
+        # EndInvoke wirft den Fehler der Pruefkette hier im Fenster-Thread
+        # erneut (Netz weg, JSON kaputt, ein Wurf im Faden). Begrub ihn das
+        # blinde catch, blieb der Stempel auf dem alten Stand stehen
+        # (Feldfund 29.11.2026: beide Merker standen tagelang auf 26.11.).
+        try { Write-EigenesLog $_ } catch { }
+    } finally {
+        # Der Stempel gehoert in das finally: Er landet nach JEDEM
+        # beendeten Prueflauf, unabhaengig davon, ob die Abfrage abbrach
+        # oder das Fenster sich inzwischen schloss.
+        #
+        # Eine aufgeraumte Netzantwort (kein Netz, Fehler) ist NICHT das
+        # Ergebnis "kein Update": Schriebe man sie weg, ginge die gemerkte
+        # Fassung verloren und geprueft staende auf "jetzt" - ein einzelner
+        # Fehlschlag versteckte einen verfuegbaren Hinweis fuer 24 Stunden.
+        # Ein Fehlschlag schreibt nur den Abfragestempel, die gemerkte
+        # Fassung bleibt stehen und zeigt sich beim naechsten Oeffnen.
+        try {
+            if ($f -and -not (Test-FassungNeuer $f.Tag $UpdaterVersion)) { $f = $null }
+            $alt = Lies-SelbstUpdateZustand $SelbstUpdateZustand
+            $aus = if ($alt -and $alt.PSObject.Properties['ausgeblendet']) { "$($alt.ausgeblendet)" } else { '' }
+            $merker = if ($f) { $f } else { Lies-GemerkteFassung $alt }
+            Schreibe-SelbstUpdateZustand $SelbstUpdateZustand $merker $aus
+            if ($f) { Zeige-NeueFassung $f $n.Schalter }
+            else { Zeige-SelbstUpdateStatus -Schalter $n.Schalter -Zustand (Lies-SelbstUpdateZustand $SelbstUpdateZustand) }
+        } catch {
+            # Auch ein Fehler beim Anzeigen darf den Stempel nicht schlucken.
+            try { Write-EigenesLog $_ } catch { }
+        }
+        try { $n.Ps.Dispose(); $n.Rs.Dispose() } catch { }
+    }
 }
 
 $E.BtnFassungSpaeter.Add_Click({
@@ -2144,40 +2197,48 @@ $E.BtnNeueFassung.Add_Click({
         }
     })
     $handle = $ps.BeginInvoke()
+    # Kein GetNewClosure im Tick (siehe Ende-NebenherLaden): Der Zustand des
+    # Laufs liegt in $script:InstallZustand.
+    $script:InstallZustand = @{ Ps = $ps; Rs = $rs; Handle = $handle; Warten = $null; Tag = $tagNeu }
     $warten = New-Object System.Windows.Threading.DispatcherTimer
     $warten.Interval = [TimeSpan]::FromMilliseconds(500)
-    $warten.Add_Tick({
-        if (-not $handle.IsCompleted) { return }
-        $warten.Stop()
-        $erg = $null
-        try {
-            $erg = $ps.EndInvoke($handle) | Select-Object -First 1
-        } catch {
-            # Kein blindes Catch mehr: Der Fehler gehoert ins App-Log, sonst
-            # erscheint spaeter nur die pauschale "keine Antwort".
-            try { Write-EigenesLog $_ } catch { }
-        }
-        $ps.Dispose(); $rs.Dispose()
-        $ok = $erg -and $erg.Gestartet -and $erg.ExitCode -eq 0
-        try {
-            $zeile = '[{0}] [GUI] [{1}] Selbst-Update auf {2}: {3}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),
-                     $(if ($ok) { 'INFO' } else { 'ERROR' }), $tagNeu, $(if ($erg) { $erg.Meldung } else { $T['selbst_keine_antwort'] })
-            Add-Content -Path $LogPfad -Value $zeile -Encoding UTF8
-        } catch { }
-        if ($ok) {
-            Starte-FensterNeu
-            $script:SchlussAnlass = 'automatisch'
-            $fenster.Close()
-            return
-        }
-        $E.TxtNeueFassung.Text = ($T['selbst_nicht_installiert_format'] -f $(if ($erg) { $erg.Meldung } else { $T['selbst_keine_antwort'] }))
-        $E.BtnNeueFassung.Content = $T['neue_fassung_knopf']
-        $SUStatus.Bestaetigt = $false
-        $E.BtnNeueFassung.IsEnabled = $true
-        $E.BtnFassungSpaeter.IsEnabled = $true
-    }.GetNewClosure())
+    $warten.Add_Tick({ Ende-Installation })
+    $script:InstallZustand.Warten = $warten
     $warten.Start()
 })
+
+function Ende-Installation {
+    $n = $script:InstallZustand
+    if (-not $n -or -not $n.Handle.IsCompleted) { return }
+    $n.Warten.Stop()
+    $script:InstallZustand = $null
+    $erg = $null
+    try {
+        $erg = $n.Ps.EndInvoke($n.Handle) | Select-Object -First 1
+    } catch {
+        # Kein blindes Catch mehr: Der Fehler gehoert ins App-Log, sonst
+        # erscheint spaeter nur die pauschale "keine Antwort".
+        try { Write-EigenesLog $_ } catch { }
+    }
+    try { $n.Ps.Dispose(); $n.Rs.Dispose() } catch { }
+    $ok = $erg -and $erg.Gestartet -and $erg.ExitCode -eq 0
+    try {
+        $zeile = '[{0}] [GUI] [{1}] Selbst-Update auf {2}: {3}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),
+                 $(if ($ok) { 'INFO' } else { 'ERROR' }), $n.Tag, $(if ($erg) { $erg.Meldung } else { $T['selbst_keine_antwort'] })
+        Add-Content -Path $LogPfad -Value $zeile -Encoding UTF8
+    } catch { }
+    if ($ok) {
+        Starte-FensterNeu
+        $script:SchlussAnlass = 'automatisch'
+        $fenster.Close()
+        return
+    }
+    $E.TxtNeueFassung.Text = ($T['selbst_nicht_installiert_format'] -f $(if ($erg) { $erg.Meldung } else { $T['selbst_keine_antwort'] }))
+    $E.BtnNeueFassung.Content = $T['neue_fassung_knopf']
+    $SUStatus.Bestaetigt = $false
+    $E.BtnNeueFassung.IsEnabled = $true
+    $E.BtnFassungSpaeter.IsEnabled = $true
+}
 
 $fenster.Add_ContentRendered({ Zeige-LetztenLaufKarte; Zeige-LetztePruefung; Aktualisiere-Kacheln; Lade-Nebenher; Pruefe-Neue-Fassung; Starte-AutoPruefung })
 
