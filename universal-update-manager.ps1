@@ -320,6 +320,9 @@ if ($UILang -eq "de") {
         "silent_updates_word"   = "Updates"
         "silent_winget_pinned"      = "Angeheftete Pakete werden einzeln aktualisiert"
         "silent_winget_pinned_fail" = "Angeheftetes Paket konnte nicht aktualisiert werden"
+        "silent_winget_fallback"    = "Zeitgrenze erreicht, normale Pakete werden einzeln nachgeholt"
+        "silent_winget_fallback_ok" = "Einzelläufe haben die offen gebliebenen Pakete übernommen"
+        "silent_winget_einzelfail"  = "Paket konnte nicht einzeln aktualisiert werden"
         "silent_winget_none"    = "Winget hat nichts aktualisiert, offen geblieben"
         "silent_winget_rest"    = "Winget: nicht aktualisiert, bleibt offen"
         "silent_winget_liste_fehlt" = "Liste der Winget-Updates nicht abrufbar, Winget-Schritt übersprungen"
@@ -632,6 +635,9 @@ if ($UILang -eq "de") {
         "silent_updates_word"   = "updates"
         "silent_winget_pinned"      = "Pinned packages will be updated individually"
         "silent_winget_pinned_fail" = "Pinned package could not be updated"
+        "silent_winget_fallback"    = "Timeout reached, normal packages are updated individually"
+        "silent_winget_fallback_ok" = "Individual runs took over the pending packages"
+        "silent_winget_einzelfail"  = "Package could not be updated individually"
         "silent_winget_none"    = "Winget updated nothing, still pending"
         "silent_winget_rest"    = "Winget: not updated, still pending"
         "silent_winget_liste_fehlt" = "Could not query the list of Winget updates, Winget step skipped"
@@ -1680,6 +1686,16 @@ function Test-WingetBenutzerPaket {
     return (-not $r.TimedOut -and $r.ExitCode -eq 0)
 }
 
+function Test-WingetInstallOk {
+    <# True when winget reported "successfully installed" for a single package. #>
+    param($Ergebnis)
+    if (-not $Ergebnis -or -not $Ergebnis.Output) { return $false }
+    foreach ($line in $Ergebnis.Output) {
+        if ("$line" -match "(?i)(erfolgreich installiert|successfully installed)") { return $true }
+    }
+    return $false
+}
+
 function Update-Winget {
     Set-LogQuelle 'Winget'
     Show-SectionHeader $T['winget_title']
@@ -2477,9 +2493,24 @@ function Invoke-SilentUpdate {
                 Write-Log "$($T['silent_winget_found']): $($normalNames -join ', ') ($($normalPackages.Count))" "INFO"
 
                 $installResult = Invoke-ProcessWithTimeout -FilePath "winget.exe" `
-                    -ArgumentList "upgrade --all --silent --accept-source-agreements --accept-package-agreements" `
+                    -ArgumentList "upgrade --all --silent --disable-interactivity --accept-source-agreements --accept-package-agreements" `
                     -TimeoutSeconds $timeout
 
+                # Every silent winget call carries --disable-interactivity:
+                # on 06.12.2026 the nightly run hung for the full 30 minutes
+                # (18 packages pending, only 35 s CPU) on what was very likely
+                # a single prompt. A prompt must never eat the timeout again.
+
+                # Step 2a fallback, one run per pending package (07.12.2026).
+                # When --all timed out, only a log line used to remain; every
+                # normal package stayed open until the next night. Step 2b
+                # already ran pinned packages individually with a timeout, so
+                # the same technique now takes over the normal ones: each gets
+                # its own bounded winget call, successes count into
+                # $updatedNames, a package that hangs alone is named. When no
+                # single run hung, the overall timeout error is retracted
+                # (same pattern as $nachlaufGestartet in the interactive path).
+                $allTimeoutFehler = $null
                 if ($installResult.TimedOut) {
                     # ZAEHLT ALS FEHLER, nicht als Warnung (24.09.2026).
                     #
@@ -2490,8 +2521,9 @@ function Invoke-SilentUpdate {
                     # nichts aktualisiert, ist aber genau der Fall, fuer den die
                     # Meldung da ist. Stiller Stillstand ist schlimmer als ein
                     # lauter Fehler.
+                    $allTimeoutFehler = "Winget: $($T['silent_winget_timeout']) --all ($timeout s$(Get-ZeitgrenzeHinweis $installResult)), offen: $($normalNames -join ', ')"
                     Write-Log "$($T['silent_winget_timeout']) --all ($timeout s$(Get-ZeitgrenzeHinweis $installResult))" "ERROR"
-                    $errors += "Winget: $($T['silent_winget_timeout']) --all ($timeout s$(Get-ZeitgrenzeHinweis $installResult)), offen: $($normalNames -join ', ')"
+                    $errors += $allTimeoutFehler
                 } else {
                     # Debug: Winget-Output loggen fuer Diagnose
                     $dbgLines = ($installResult.Output | Select-Object -First 5) -join " | "
@@ -2512,6 +2544,52 @@ function Invoke-SilentUpdate {
                         }
                     }
                 }
+
+                if ($allTimeoutFehler) {
+                    $offeneNormalen = @($normalPackages | Where-Object { $updatedNames -notcontains $_.Name })
+                    $haengt = @()
+                    if ($offeneNormalen.Count -gt 0) {
+                        $offeneNamen = @($offeneNormalen | ForEach-Object { $_.Name })
+                        Write-Log "$($T['silent_winget_fallback']): $($offeneNamen -join ', ') ($($offeneNormalen.Count))" "INFO"
+
+                        foreach ($pkg in $offeneNormalen) {
+                            # Same ID guard as step 2b: the ID comes from
+                            # column-parsed output and goes into an argument
+                            # line, only winget-shaped IDs pass.
+                            if (-not $pkg.Id -or $pkg.Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$') {
+                                Write-Log "$($T['silent_winget_einzelfail']): $($pkg.Name) ($($T['nutzerlauf_id_ungueltig']))" "WARNING"
+                                continue
+                            }
+
+                            $pkgResult = Invoke-ProcessWithTimeout -FilePath "winget.exe" `
+                                -ArgumentList "upgrade --id $($pkg.Id) --silent --disable-interactivity --accept-source-agreements --accept-package-agreements" `
+                                -TimeoutSeconds $timeout
+
+                            if ($pkgResult.TimedOut) {
+                                # The package that hung --all is now named here.
+                                Write-Log "$($T['silent_winget_timeout']) $($pkg.Name) ($timeout s$(Get-ZeitgrenzeHinweis $pkgResult))" "ERROR"
+                                $haengt += $pkg.Name
+                            } elseif (Test-WingetInstallOk $pkgResult) {
+                                $updatedNames += $pkg.Name
+                            } else {
+                                $dbgFall = ($pkgResult.Output | Select-Object -First 3) -join " | "
+                                Write-Log "Winget --id $($pkg.Id) output (Exit: $($pkgResult.ExitCode)): $dbgFall" "INFO"
+                                Write-Log "$($T['silent_winget_einzelfail']): $($pkg.Name) (Exit: $($pkgResult.ExitCode))" "WARNING"
+                            }
+                        }
+                    }
+
+                    if ($haengt.Count -eq 0) {
+                        # Every pending package got its own bounded run and none
+                        # hung: the --all timeout no longer means "stalled
+                        # overnight", so the error is retracted.
+                        $errors = @($errors | Where-Object { $_ -ne $allTimeoutFehler })
+                        Write-Log $T['silent_winget_fallback_ok'] "INFO"
+                        $fallbackUebernommen = $true
+                    } else {
+                        $errors += "Winget: $($T['silent_winget_timeout']) $($haengt -join ', ')"
+                    }
+                }
             }
 
             # Schritt 2b: Angeheftete Pakete einzeln via --id aktualisieren
@@ -2530,7 +2608,7 @@ function Invoke-SilentUpdate {
                     }
 
                     $pkgResult = Invoke-ProcessWithTimeout -FilePath "winget.exe" `
-                        -ArgumentList "upgrade --id $($pkg.Id) --silent --accept-source-agreements --accept-package-agreements" `
+                        -ArgumentList "upgrade --id $($pkg.Id) --silent --disable-interactivity --accept-source-agreements --accept-package-agreements" `
                         -TimeoutSeconds $timeout
 
                     if ($pkgResult.TimedOut) {
@@ -2542,14 +2620,7 @@ function Invoke-SilentUpdate {
                         $dbgPkg = ($pkgResult.Output | Select-Object -First 3) -join " | "
                         Write-Log "Winget --id $($pkg.Id) output ($($pkgResult.Output.Count) lines, Exit: $($pkgResult.ExitCode)): $dbgPkg" "INFO"
 
-                        $pkgInstalled = $false
-                        foreach ($outLine in $pkgResult.Output) {
-                            if ("$outLine" -match "(?i)(erfolgreich installiert|successfully installed)") {
-                                $pkgInstalled = $true
-                                break
-                            }
-                        }
-                        if ($pkgInstalled) {
+                        if (Test-WingetInstallOk $pkgResult) {
                             $updatedNames += $pkg.Name
                         } else {
                             Write-Log "$($T['silent_winget_pinned_fail']): $($pkg.Name) (Exit: $($pkgResult.ExitCode))" "WARNING"
@@ -2572,7 +2643,11 @@ function Invoke-SilentUpdate {
             # Nachgeholt werden NUR Benutzer-Pakete. Ein Maschinen-Paket ohne
             # erhoehte Rechte zu aktualisieren, hiesse nachts eine
             # UAC-Rueckfrage auf einem Bildschirm, vor dem niemand sitzt.
-            $wingetAbgebrochen = [bool]($installResult -and $installResult.TimedOut)
+            # $fallbackUebernommen: the step 2a fallback took over every
+            # pending normal package with its own bounded run and none hung,
+            # so the aborted state of `--all` no longer blocks step 2c
+            # (user-scope packages fail in the elevated fallback runs too).
+            $wingetAbgebrochen = [bool]($installResult -and $installResult.TimedOut -and -not $fallbackUebernommen)
             $nachzuholen = @()
             if (-not $wingetAbgebrochen) {
                 $nachzuholen = @($normalPackages + $pinnedPackages |

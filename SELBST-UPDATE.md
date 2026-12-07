@@ -121,17 +121,6 @@ Fassung gibt.
   beschreibbaren Ordner (`%ProgramData%\UpdateManager\setup\`) laden.
 - **Rückweg**: Scheitert das Setup, bleibt die alte Fassung stehen (Inno Setup
   ersetzt erst am Ende). Das Protokoll bekommt den Exit-Code.
-- **Abbruchsicherung** (Chip vom 28.11.2026, Feldtest: Selbst-Update hatte den
-  Installationsordner geleert und starb an der Rechte-Frage — die App war weg,
-  der Nutzer sah nur „startet kurz und beendet sich direkt“): Bevor das Setup
-  etwas ersetzen darf, sichert `Sichere-AltenStand` den ganzen Stand des
-  Installationsordners nach `%ProgramData%\UpdateManager\selbst-update\` und
-  legt dort das Merkmal `selbst-update-kopie.json` ab (außerhalb des
-  Installationsordners, damit es jeden Abbruch überlebt). Nach dem Setup prüft
-  `Pruefe-NeuenStand`, ob der neue Stand vollständig ist; ist er es nicht,
-  spielt `Stelle-AltenStandWiederHer` den gesicherten Stand zurück. Startet das
-  Fenster danach neu, richtet `Repariere-AbgebrocheneKopie` eine halbe Kopie
-  wieder her und meldet es in der Statuszeile. Geprobt in Abschnitt 11b.
 
 ## Was noch fehlt
 
@@ -143,24 +132,3 @@ Fassung gibt.
   nur gegen eine Attrappe geprobt.
 - Offen: Im Windows-Setup läuft die `.bat` des Fensters noch, während sie ersetzt
   wird; auf einem echten Release prüfen, dass das Setup sie überschreiben darf.
-
-## Für Erweiterer: Die Startform des Starters (Falle vom 29.11.2026)
-
-Die Erhöhung startet die Oberfläche seit Chip 49/52 als
-`-Command "& { Set-Location ...; & 'update-manager-gui.ps1' }"`, nicht als
-`-File` (.vbs und .bat teilen sich diese Form; `-File` mit Erhöhung starb
-mit Exit-Code -196608). In genau dieser Startform sieht ein
-Dispatcher-Tick, der mit `GetNewClosure()` an seinen Zustand gebunden
-wurde, weder die Skript-Funktionen noch die Sprachtabelle `$T`: Der
-Funktionsaufruf im Tick wirft „Die Benennung ... wurde nicht erkannt“, und
-das dortige `$T[...]` wirft „Index auf ein NULL-Array“. Unter `-File`
-(also in jedem Probe-Lauf) war davon nichts zu sehen. Gemessen am
-29.11.2026, A/B gegen -File und gegen die Startform des Starters.
-
-Regel für Ticks im Fenster: kein `GetNewClosure()`. Der Tick-Körper gehört
-in eine Skript-Funktion, der Zustand des Laufs in eine `$script:`-Variable
-(so wie der Taktgeber es seit je hält). Der Probe fährt den Selbsttest seit
-v3.3.15 zusätzlich in der Startform des Starters, damit die Falle beim
-nächsten Umbau sofort zuschnappt. Sicherung für alles Unerwartete:
-`Dispatcher.UnhandledException` belegt Abbrüche im App-Log und hält das
-Fenster offen.

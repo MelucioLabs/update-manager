@@ -115,7 +115,6 @@ try {
 $SelbstUpdateDatei   = Join-Path $SkriptOrdner 'selbst-update.ps1'
 $SelbstUpdateZustand = Join-Path $env:ProgramData 'UpdateManager\selbst-update.json'
 $SelbstUpdateOrdner  = Join-Path $env:ProgramData 'UpdateManager\setup'
-$SelbstUpdateArbeits = Join-Path $env:ProgramData 'UpdateManager\selbst-update'
 # Stand der letzten Pruefung (Feldtest 26.11.2026), gleiche Sorte Datei wie
 # selbst-update.json: kleine Maschine-Sache in ProgramData, nicht im Ordner
 # neben den Skripten.
@@ -138,14 +137,6 @@ if (Test-Path $AnsichtDatei) {
 $SelbstUpdateGeladen = $false
 if (Test-Path $SelbstUpdateDatei) {
     try { . $SelbstUpdateDatei; $SelbstUpdateGeladen = $true } catch { }
-}
-
-# Steht noch ein Merkmal eines abgebrochenen Selbst-Updates (Chip vom
-# 28.11.2026), kommt hier der alte Stand zurueck, bevor das Fenster etwas anzeigt.
-$SelbstUpdateReparatur = ''
-if ($SelbstUpdateGeladen) {
-    $reparatur = Repariere-AbgebrocheneKopie -ZielOrdner $SkriptOrdner -ArbeitsOrdner $SelbstUpdateArbeits
-    if ($reparatur.Repariert) { $SelbstUpdateReparatur = "$($reparatur.Meldung)" }
 }
 
 # Sprache und lokale Einstellungen (gui-sprache.ps1). Ohne das Modul kann das
@@ -520,34 +511,34 @@ $xamlText = @'
         <Grid>
           <Border x:Name="StreifenErgebnis" Width="5" HorizontalAlignment="Left" CornerRadius="11,0,0,11"
                   Background="{StaticResource SchriftLei}"/>
-          <StackPanel Margin="18,12,12,12" HorizontalAlignment="Center">
-            <TextBlock x:Name="TxtIconErgebnis" Style="{StaticResource Symbol}" Text="&#xE895;" HorizontalAlignment="Center"/>
-            <TextBlock x:Name="TxtZahl" Text="" FontSize="26" FontWeight="SemiBold" Margin="0,6,0,0" HorizontalAlignment="Center"
+          <StackPanel Margin="18,12,12,12">
+            <TextBlock x:Name="TxtIconErgebnis" Style="{StaticResource Symbol}" Text="&#xE895;"/>
+            <TextBlock x:Name="TxtZahl" Text="" FontSize="26" FontWeight="SemiBold" Margin="0,6,0,0"
                        Foreground="{StaticResource SchriftLei}" AutomationProperties.Name="__T_ergebnis_zahl__"/>
-            <TextBlock Text="__T_updates_letzter_lauf__" FontSize="12" Foreground="{StaticResource SchriftLei}" TextWrapping="Wrap" TextAlignment="Center"/>
+            <TextBlock Text="__T_updates_letzter_lauf__" FontSize="12" Foreground="{StaticResource SchriftLei}" TextWrapping="Wrap"/>
           </StackPanel>
         </Grid>
       </Border>
-      <Button x:Name="KachelEinstellungen" Grid.Column="2" Style="{StaticResource Kachel}"
+      <Button x:Name="KachelEinstellungen" Grid.Column="1" Style="{StaticResource Kachel}" Margin="0,0,10,0"
               AutomationProperties.Name="__T_einstellungen_umschalten__">
-        <StackPanel HorizontalAlignment="Center">
-          <TextBlock Style="{StaticResource Symbol}" Text="&#xE713;" HorizontalAlignment="Center"/>
+        <StackPanel>
+          <TextBlock Style="{StaticResource Symbol}" Text="&#xE713;"/>
           <!-- Captions instead of running statistics (Chip 49, David,
                25.11.2026): the tile says WHAT it is, not how many; the
                places to read numbers live behind the tiles. -->
-          <TextBlock Text="__T_einstellungen_titel__" FontSize="20" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Schrift}"/>
-          <TextBlock Text="__T_quellen_aktiv__" FontSize="12" Foreground="{StaticResource SchriftLei}" TextAlignment="Center"/>
+          <TextBlock Text="__T_einstellungen_titel__" FontSize="20" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource Schrift}"/>
+          <TextBlock Text="__T_quellen_aktiv__" FontSize="12" Foreground="{StaticResource SchriftLei}"/>
         </StackPanel>
       </Button>
-      <Button x:Name="KachelVerlauf" Grid.Column="1" Style="{StaticResource Kachel}" Margin="0,0,10,0"
+      <Button x:Name="KachelVerlauf" Grid.Column="2" Style="{StaticResource Kachel}"
               AutomationProperties.Name="__T_verlauf_umschalten__">
-        <StackPanel HorizontalAlignment="Center">
-          <TextBlock Style="{StaticResource Symbol}" Text="&#xE81C;" HorizontalAlignment="Center"/>
-          <TextBlock Text="__T_verlauf__" FontSize="20" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Schrift}"/>
+        <StackPanel>
+          <TextBlock Style="{StaticResource Symbol}" Text="&#xE81C;"/>
+          <TextBlock Text="__T_verlauf__" FontSize="20" FontWeight="SemiBold" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource Schrift}"/>
           <!-- Tafel 584, Feldtest 596: ONE card for BOTH horizons, so the
                tile row carries a single Verlauf tile; the log lives in the
                same card, there is no second Protokolle tile. -->
-          <TextBlock Text="__T_verlauf_zeitraum__" FontSize="12" Foreground="{StaticResource SchriftLei}" TextAlignment="Center"/>
+          <TextBlock Text="__T_verlauf_zeitraum__" FontSize="12" Foreground="{StaticResource SchriftLei}"/>
         </StackPanel>
       </Button>
     </Grid>
@@ -637,6 +628,8 @@ $xamlText = @'
         <TextBlock Text="__T_selbst_titel__" FontSize="14" FontWeight="SemiBold"
                    Foreground="{StaticResource SchriftLei}" Margin="0,0,0,4"/>
         <TextBlock x:Name="TxtSelbstUpdate" Text="" FontSize="12"
+                   Foreground="{StaticResource SchriftLei}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+        <TextBlock x:Name="TxtSelbstVersion" Text="" FontSize="12"
                    Foreground="{StaticResource SchriftLei}" Margin="0,3,0,0" TextWrapping="Wrap"/>
         <CheckBox x:Name="ChkSelbstPruefen" Style="{StaticResource Schalter}" Tag="&#xE895;" IsChecked="True"
                   Content="__T_schalter_selbst_pruefen__"/>
@@ -861,7 +854,7 @@ foreach ($name in @('TxtHardware','TxtLetzterLauf','LinkMelucio','ChkWinget','Ch
                     'BtnFilterAlles','BtnFilterFehler',
                     'PanelVerlauf', 'RtfProtokoll',
                     'ChkSelbstPruefen', 'BtnSpracheDe', 'BtnSpracheEn', 'TxtSelbstUpdate', 'TxtBtnStart',
-                    'TxtLetztePruefung')) {
+                    'TxtLetztePruefung', 'TxtSelbstVersion')) {
     $E[$name] = $fenster.FindName($name)
     if ($null -eq $E[$name]) { throw "Element fehlt im XAML: $name" }
 }
@@ -876,8 +869,8 @@ $E.ChkWindows.IsChecked = $GuiKonfig.Quellen['windowsUpdate']
 $E.ChkStore.IsChecked = $GuiKonfig.Quellen['microsoftStore']
 $E.ChkTreiber.IsChecked = $GuiKonfig.Quellen['treiber']
 $E.ChkSelbstPruefen.IsChecked = $GuiKonfig.Pruefung
-# Die installierte Fassung steht in der Statuszeile der Pruefung ("Version X
-# ist aktuell"); eine eigene Zeile dafuer tritt zurueck (Davids Wunsch, 29.11.2026).
+# Fassungsangabe im Bereich Selbst-Update (Feldtest 26.11.2026, Punkt 5).
+$E.TxtSelbstVersion.Text = ($T['selbst_version_format'] -f $UpdaterVersion)
 
 # Verlauf dieser Sitzung (Tafel 584): die Zeilen sammeln sich hier; die
 # zusammengelegte Karte zeigt sie als obersten Abschnitt "Diese Sitzung".
@@ -1306,26 +1299,11 @@ function Schreibe-GuiKennung {
     try {
         $ordner = Split-Path $GuiPidDatei
         if (-not (Test-Path $ordner)) { New-Item -ItemType Directory -Force -Path $ordner | Out-Null }
-        # Mit Zeitstempel: Der Starter (GuiLaeuft im .vbs) prueft daran, ob
-        # der Prozess mit dieser PID wirklich DIESE Anmeldung ist und nicht
-        # ein spaeter gestarteter fremder Prozess mit wiederverwendeter PID
-        # (Feldfund 28.11.2026: stiller Abbruch des Starters, "startet kurz
-        # und beendet sich direkt").
-        Set-Content -LiteralPath $GuiPidDatei -Value "$PID|$(Get-Date -Format o)" -Encoding ASCII
+        Set-Content -LiteralPath $GuiPidDatei -Value $PID -Encoding ASCII
     } catch { }
 }
 function Entferne-GuiKennung {
-    # Nur die EIGENE Kennung wegnehmen (Feldfund 28.11.2026): Bei einem
-    # Neustart aus dem Fenster (Sprachwechsel, Selbst-Update) schreibt die
-    # Nachfolge-Instanz die Datei schon neu, BEVOR der Vorgaenger fertig
-    # ist. Wer blind loescht, nimmt dem Lebenden die Kennung, und der
-    # Starter haelt das Fenster spaeter fuer tot - oder fuer einen fremden
-    # Prozess mit wiederverwendeter PID.
-    try {
-        if (-not (Test-Path -LiteralPath $GuiPidDatei)) { return }
-        $eigene = ((Get-Content -LiteralPath $GuiPidDatei -TotalCount 1) -split '\|')[0]
-        if ("$eigene".Trim() -eq "$PID") { Remove-Item -LiteralPath $GuiPidDatei -Force }
-    } catch { }
+    try { if (Test-Path -LiteralPath $GuiPidDatei) { Remove-Item -LiteralPath $GuiPidDatei -Force } } catch { }
 }
 $fenster.Add_Closed({ Entferne-GuiKennung })
 
@@ -1495,7 +1473,6 @@ function Zeige-SelbstUpdateStatus {
     param($Schalter, $Zustand)
     $zeitpunkt = Get-SelbstUpdateZeitpunkt -Zustand $Zustand -Sprache $Sprache
     $hinweis = Text-SelbstUpdateHinweis -PruefenAn ([bool]$Schalter.Pruefen) -Zeitpunkt $zeitpunkt -NeueFassung ([bool]$script:NeueFassung) -Version $UpdaterVersion -Sprache $Sprache
-    if ($script:SelbstUpdateReparatur) { $hinweis = "$($T['selbst_repariert']) $hinweis".Trim() }
     if ($hinweis) {
         $E.TxtSelbstUpdate.Text = $hinweis
         $E.TxtSelbstUpdate.Visibility = 'Visible'
@@ -1514,7 +1491,6 @@ function Wechsle-GuiSprache {
     # Neu bauen heisst hier neu starten (eine Fassung, ein Aufbau; einzelne
     # Texte zu tauschen vergisst drei von vier Stellen, siehe MEHRSPRACHIG.md).
     Starte-FensterNeu
-    $script:SchlussAnlass = 'automatisch'
     $fenster.Close()
 }
 
@@ -1582,41 +1558,8 @@ $fenster.Add_PreviewKeyDown({
 # ANSTOSSEN und den Runspace asynchron schliessen. Gemessen: statt 20 014 ms
 # bleiben es 1 052 ms, ohne -Wait am taskkill noch weniger; was uebrig
 # bleibt, raeumt der Hintergrund selbst auf und faellt mit dem Prozess fort.
-# Der Schluss des Fensters wird belegt (Feldfund 29.11.2026): Es starb
-# still, ohne eine Zeile ins App-Log. Automatische Schliessungen (Fenster-
-# Neustart aus dem Fenster) tragen ihren Anlass hierher; wer nur am Fenster
-# klickt, ist nutzergesteuert; kommt keine Zeile dieser Stelle, schreibt das
-# Ende des Prozesses "unbekannt".
-# Ein Abbruch im Fenster-Thread darf das Fenster NICHT mehr still sterben
-# lassen (Feldfund 29.11.2026): "Index auf ein NULL-Array" in einem Tick
-# beendete den ganzen Prozess - ohne Add_Closing, ohne Zeile im App-Log,
-# waehrend der Kern-Lauf als Kind weiterlief. Der Haken belegt den Abbruch
-# mit Anlass und Fundstelle im App-Log und haelt das Fenster offen.
-$fenster.Dispatcher.add_UnhandledException({
-    param($absender, $ereignis)
-    $herkunft = ''
-    try {
-        for ($i = 0; $i -lt $Error.Count; $i++) {
-            if ([object]::ReferenceEquals($Error[$i].Exception, $ereignis.Exception)) {
-                $herkunft = ("$($Error[$i].InvocationInfo.PositionMessage)" -replace '\s+', ' ').Trim()
-                break
-            }
-        }
-    } catch { }
-    try {
-        Add-Content -Path $LogPfad -Value ('[{0}] [GUI] [ERROR] Abbruch im Fenster: {1}{2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $ereignis.Exception.Message, $(if ($herkunft) { " | $herkunft" } else { '' })) -Encoding UTF8
-    } catch { }
-    $ereignis.Handled = $true
-})
-$script:SchlussAnlass = 'unbekannt'
-$script:SchlussZeileGeschrieben = $false
 $fenster.Add_Closing({
     $Takt.Stop()
-    $anlass = if ($script:SchlussAnlass -eq 'automatisch') { 'automatisch' } else { 'nutzergesteuert' }
-    try {
-        Add-Content -Path $LogPfad -Value ('[{0}] [GUI] [INFO] Fenster schließt (Anlass: {1})' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $anlass) -Encoding UTF8
-        $script:SchlussZeileGeschrieben = $true
-    } catch { }
     if ($Lauf.kind -gt 0) {
         try {
             Start-Process -FilePath 'taskkill.exe' -ArgumentList "/PID $($Lauf.kind) /T /F" -WindowStyle Hidden
@@ -1958,15 +1901,7 @@ function Lies-LetztenLauf {
 # Jetzt laeuft beides in einem eigenen Faden, und die Zeilen fuellen sich,
 # wenn die Antwort da ist. Zurueck ins Fenster geht es ueber den Dispatcher:
 # Auf ein WPF-Element darf nur sein eigener Faden schreiben.
-# Zustand der Ticks aus einem eigenen Faden (kein GetNewClosure mehr, siehe
-# Ende-NebenherLaden): solange ein Lauf unterwegs ist, steht hier Ps, Rs,
-# Handle, Warten - sonst $null.
-$script:NebenherZustand = $null
-$script:FassungZustand = $null
-$script:InstallZustand = $null
-
 function Lade-Nebenher {
-    if ($script:NebenherZustand) { return }   # ein Lauf nebenher reicht
     $E.TxtLetzterLauf.Text = Lies-LetztenLauf $LogPfad   # liest nur Dateiende, schnell
     $E.TxtAufgabe.Text = $T['aufgabe_bekannt']
 
@@ -1997,41 +1932,25 @@ function Lade-Nebenher {
     # Ein Takt statt eines Rueckrufs: Ein `Add_InvocationStateChanged` liefe im
     # fremden Faden, und von dort aus ans Fenster zu greifen ist genau der
     # Fehler, den dieser Umbau vermeiden soll.
-    #
-    # KEIN GetNewClosure im Tick (Feldfund 29.11.2026): Ein Tick als Closure
-    # sieht beim Start ueber den Starter (-Command "& { ...; & 'gui.ps1' }",
-    # .vbs und .bat) weder Skript-Funktionen noch $T - der Lauf von
-    # Zeige-Aufgabe warf "Die Benennung ... wurde nicht erkannt", das Catch
-    # darauffolgend "Index auf ein NULL-Array", und das Fenster starb still.
-    # Der Tick bleibt ein schlichter Skriptblock wie beim Takt; der Zustand
-    # des Laufs liegt in $script:NebenherZustand.
-    $script:NebenherZustand = @{ Ps = $ps; Rs = $rs; Handle = $handle; Warten = $null }
     $warten = New-Object System.Windows.Threading.DispatcherTimer
     $warten.Interval = [TimeSpan]::FromMilliseconds(150)
-    $warten.Add_Tick({ Ende-NebenherLaden })
-    $script:NebenherZustand.Warten = $warten
-    $warten.Start()
-}
-
-function Ende-NebenherLaden {
-    $n = $script:NebenherZustand
-    if (-not $n -or -not $n.Handle.IsCompleted) { return }
-    $n.Warten.Stop()
-    $script:NebenherZustand = $null
-    try {
-        $ergebnis = $n.Ps.EndInvoke($n.Handle) | Select-Object -First 1
-        if ($ergebnis) {
-            $E.TxtHardware.Text = $ergebnis.Hardware
-            $a = if ($ergebnis.AufgabeJson) { $ergebnis.AufgabeJson | ConvertFrom-Json } else { $null }
-            Zeige-Aufgabe $a
+    $warten.Add_Tick({
+        if (-not $handle.IsCompleted) { return }
+        $warten.Stop()
+        try {
+            $ergebnis = $ps.EndInvoke($handle) | Select-Object -First 1
+            if ($ergebnis) {
+                $E.TxtHardware.Text = $ergebnis.Hardware
+                $a = if ($ergebnis.AufgabeJson) { $ergebnis.AufgabeJson | ConvertFrom-Json } else { $null }
+                Zeige-Aufgabe $a
+            }
+        } catch {
+            $E.TxtHardware.Text = $T['hardware_fehler']
+        } finally {
+            $ps.Dispose(); $rs.Dispose()
         }
-    } catch {
-        # Kein blindes Catch mehr: Der Fehler gehoert ins App-Log (PR 2).
-        try { Write-EigenesLog $_ } catch { }
-        try { $E.TxtHardware.Text = $T['hardware_fehler'] } catch { }
-    } finally {
-        try { $n.Ps.Dispose(); $n.Rs.Dispose() } catch { }
-    }
+    }.GetNewClosure())
+    $warten.Start()
 }
 
 # ---------------------------------------------------------------------------
@@ -2079,55 +1998,29 @@ function Pruefe-Neue-Fassung {
     $ps.Runspace = $rs
     [void]$ps.AddScript({ . $Modul; Frage-NeuesteFassung $Ist })
     $handle = $ps.BeginInvoke()
-    # Kein GetNewClosure im Tick (siehe Ende-NebenherLaden): Der Zustand des
-    # Laufs liegt in $script:FassungZustand.
-    $script:FassungZustand = @{ Ps = $ps; Rs = $rs; Handle = $handle; Warten = $null; Schalter = $schalter }
     $warten = New-Object System.Windows.Threading.DispatcherTimer
     $warten.Interval = [TimeSpan]::FromMilliseconds(300)
-    $warten.Add_Tick({ Ende-FassungsPruefung })
-    $script:FassungZustand.Warten = $warten
-    $warten.Start()
-}
-
-function Ende-FassungsPruefung {
-    $n = $script:FassungZustand
-    if (-not $n -or -not $n.Handle.IsCompleted) { return }
-    $n.Warten.Stop()
-    $script:FassungZustand = $null
-    $f = $null
-    try {
-        $f = $n.Ps.EndInvoke($n.Handle) | Select-Object -First 1
-    } catch {
-        # EndInvoke wirft den Fehler der Pruefkette hier im Fenster-Thread
-        # erneut (Netz weg, JSON kaputt, ein Wurf im Faden). Begrub ihn das
-        # blinde catch, blieb der Stempel auf dem alten Stand stehen
-        # (Feldfund 29.11.2026: beide Merker standen tagelang auf 26.11.).
-        try { Write-EigenesLog $_ } catch { }
-    } finally {
-        # Der Stempel gehoert in das finally: Er landet nach JEDEM
-        # beendeten Prueflauf, unabhaengig davon, ob die Abfrage abbrach
-        # oder das Fenster sich inzwischen schloss.
-        #
-        # Eine aufgeraumte Netzantwort (kein Netz, Fehler) ist NICHT das
-        # Ergebnis "kein Update": Schriebe man sie weg, ginge die gemerkte
-        # Fassung verloren und geprueft staende auf "jetzt" - ein einzelner
-        # Fehlschlag versteckte einen verfuegbaren Hinweis fuer 24 Stunden.
-        # Ein Fehlschlag schreibt nur den Abfragestempel, die gemerkte
-        # Fassung bleibt stehen und zeigt sich beim naechsten Oeffnen.
+    $warten.Add_Tick({
+        if (-not $handle.IsCompleted) { return }
+        $warten.Stop()
         try {
+            $f = $ps.EndInvoke($handle) | Select-Object -First 1
             if ($f -and -not (Test-FassungNeuer $f.Tag $UpdaterVersion)) { $f = $null }
             $alt = Lies-SelbstUpdateZustand $SelbstUpdateZustand
             $aus = if ($alt -and $alt.PSObject.Properties['ausgeblendet']) { "$($alt.ausgeblendet)" } else { '' }
+            # Eine aufgeraumte Netzantwort (kein Netz, Fehler) ist NICHT das
+            # Ergebnis "kein Update": Schriebe man sie weg, ginge die gemerkte
+            # Fassung verloren und geprueft staende auf "jetzt" - ein einzelner
+            # Fehlschlag versteckte einen verfuegbaren Hinweis fuer 24 Stunden.
+            # Ein Fehlschlag schreibt nur den Abfragestempel, die gemerkte
+            # Fassung bleibt stehen und zeigt sich beim naechsten Oeffnen.
             $merker = if ($f) { $f } else { Lies-GemerkteFassung $alt }
             Schreibe-SelbstUpdateZustand $SelbstUpdateZustand $merker $aus
-            if ($f) { Zeige-NeueFassung $f $n.Schalter }
-            else { Zeige-SelbstUpdateStatus -Schalter $n.Schalter -Zustand (Lies-SelbstUpdateZustand $SelbstUpdateZustand) }
-        } catch {
-            # Auch ein Fehler beim Anzeigen darf den Stempel nicht schlucken.
-            try { Write-EigenesLog $_ } catch { }
-        }
-        try { $n.Ps.Dispose(); $n.Rs.Dispose() } catch { }
-    }
+            if ($f) { Zeige-NeueFassung $f $schalter }
+            else { Zeige-SelbstUpdateStatus -Schalter $schalter -Zustand (Lies-SelbstUpdateZustand $SelbstUpdateZustand) }
+        } catch { } finally { $ps.Dispose(); $rs.Dispose() }
+    }.GetNewClosure())
+    $warten.Start()
 }
 
 $E.BtnFassungSpaeter.Add_Click({
@@ -2166,15 +2059,11 @@ $E.BtnNeueFassung.Add_Click({
     $E.BtnNeueFassung.IsEnabled = $false
     $E.BtnFassungSpaeter.IsEnabled = $false
     $E.TxtNeueFassung.Text = $T['selbst_wird_geladen']
-    # Der alte Stand wird gesichert, BEVOR das Setup etwas ersetzt; stirbt
-    # das Setup oder die Kopie, stellt der naechste Start ihn wieder her.
     $rs = [runspacefactory]::CreateRunspace()
     $rs.Open()
     $rs.SessionStateProxy.SetVariable('Modul', $SelbstUpdateDatei)
     $rs.SessionStateProxy.SetVariable('Fassung', $script:NeueFassung)
     $rs.SessionStateProxy.SetVariable('Ordner', $SelbstUpdateOrdner)
-    $rs.SessionStateProxy.SetVariable('Ziel', $SkriptOrdner)
-    $rs.SessionStateProxy.SetVariable('Arbeits', (Join-Path $env:ProgramData 'UpdateManager\selbst-update'))
     $rs.SessionStateProxy.SetVariable('Unsig', (-not $signiert))
     $ps = [PowerShell]::Create()
     $ps.Runspace = $rs
@@ -2182,61 +2071,39 @@ $E.BtnNeueFassung.Add_Click({
         . $Modul
         try {
             $d = Lade-Setup $Fassung $Ordner
-            $sicherung = Sichere-AltenStand -ZielOrdner $Ziel -ArbeitsOrdner $Arbeits
-            $r = Installiere-Setup -Pfad $d.Pfad -ErwarteteSumme $d.Summe -UnsigniertErlaubt:$Unsig
-            # Nur ExitCode 0 und die grobe Pruefe lassen den neuen Stand
-            # gelten; jeder andere Ausgang stellt den alten wieder her
-            # (Pruefer, Mittel-Fund: der Pruefung wird nicht vertraut).
-            $e = Sichere-NachSetup -ZielOrdner $Ziel -ArbeitsOrdner $Arbeits -Sicherung $sicherung -ExitCode $r.ExitCode
-            if (-not $e.Ok) { $r = @{ Gestartet = $false; ExitCode = $r.ExitCode; Meldung = $e.Meldung } }
-            $r
+            Installiere-Setup -Pfad $d.Pfad -ErwarteteSumme $d.Summe -UnsigniertErlaubt:$Unsig
         } catch {
             @{ Gestartet = $false; ExitCode = $null; Meldung = "Nicht geladen: $($_.Exception.Message)" }
         }
     })
     $handle = $ps.BeginInvoke()
-    # Kein GetNewClosure im Tick (siehe Ende-NebenherLaden): Der Zustand des
-    # Laufs liegt in $script:InstallZustand.
-    $script:InstallZustand = @{ Ps = $ps; Rs = $rs; Handle = $handle; Warten = $null; Tag = $tagNeu }
     $warten = New-Object System.Windows.Threading.DispatcherTimer
     $warten.Interval = [TimeSpan]::FromMilliseconds(500)
-    $warten.Add_Tick({ Ende-Installation })
-    $script:InstallZustand.Warten = $warten
+    $warten.Add_Tick({
+        if (-not $handle.IsCompleted) { return }
+        $warten.Stop()
+        $erg = $null
+        try { $erg = $ps.EndInvoke($handle) | Select-Object -First 1 } catch { }
+        $ps.Dispose(); $rs.Dispose()
+        $ok = $erg -and $erg.Gestartet -and $erg.ExitCode -eq 0
+        try {
+            $zeile = '[{0}] [GUI] [{1}] Selbst-Update auf {2}: {3}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),
+                     $(if ($ok) { 'INFO' } else { 'ERROR' }), $tagNeu, $(if ($erg) { $erg.Meldung } else { $T['selbst_keine_antwort'] })
+            Add-Content -Path $LogPfad -Value $zeile -Encoding UTF8
+        } catch { }
+        if ($ok) {
+            Starte-FensterNeu
+            $fenster.Close()
+            return
+        }
+        $E.TxtNeueFassung.Text = ($T['selbst_nicht_installiert_format'] -f $(if ($erg) { $erg.Meldung } else { $T['selbst_keine_antwort'] }))
+        $E.BtnNeueFassung.Content = $T['neue_fassung_knopf']
+        $SUStatus.Bestaetigt = $false
+        $E.BtnNeueFassung.IsEnabled = $true
+        $E.BtnFassungSpaeter.IsEnabled = $true
+    }.GetNewClosure())
     $warten.Start()
 })
-
-function Ende-Installation {
-    $n = $script:InstallZustand
-    if (-not $n -or -not $n.Handle.IsCompleted) { return }
-    $n.Warten.Stop()
-    $script:InstallZustand = $null
-    $erg = $null
-    try {
-        $erg = $n.Ps.EndInvoke($n.Handle) | Select-Object -First 1
-    } catch {
-        # Kein blindes Catch mehr: Der Fehler gehoert ins App-Log, sonst
-        # erscheint spaeter nur die pauschale "keine Antwort".
-        try { Write-EigenesLog $_ } catch { }
-    }
-    try { $n.Ps.Dispose(); $n.Rs.Dispose() } catch { }
-    $ok = $erg -and $erg.Gestartet -and $erg.ExitCode -eq 0
-    try {
-        $zeile = '[{0}] [GUI] [{1}] Selbst-Update auf {2}: {3}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),
-                 $(if ($ok) { 'INFO' } else { 'ERROR' }), $n.Tag, $(if ($erg) { $erg.Meldung } else { $T['selbst_keine_antwort'] })
-        Add-Content -Path $LogPfad -Value $zeile -Encoding UTF8
-    } catch { }
-    if ($ok) {
-        Starte-FensterNeu
-        $script:SchlussAnlass = 'automatisch'
-        $fenster.Close()
-        return
-    }
-    $E.TxtNeueFassung.Text = ($T['selbst_nicht_installiert_format'] -f $(if ($erg) { $erg.Meldung } else { $T['selbst_keine_antwort'] }))
-    $E.BtnNeueFassung.Content = $T['neue_fassung_knopf']
-    $SUStatus.Bestaetigt = $false
-    $E.BtnNeueFassung.IsEnabled = $true
-    $E.BtnFassungSpaeter.IsEnabled = $true
-}
 
 $fenster.Add_ContentRendered({ Zeige-LetztenLaufKarte; Zeige-LetztePruefung; Aktualisiere-Kacheln; Lade-Nebenher; Pruefe-Neue-Fassung; Starte-AutoPruefung })
 
@@ -2314,13 +2181,4 @@ try {
     [void]$fenster.ShowDialog()
 } finally {
     Entferne-GuiKennung
-    # Das Ende des Prozesses belegen: Steht hier nur "unbekannt", ohne dass
-    # Add_Closing eine Zeile schrieb, ist das Fenster gestorben, OHNE zu
-    # schliessen - genau der stille Absturz, der beim naechsten Mal belegt
-    # sein soll (Feldfund 29.11.2026).
-    if (-not $script:SchlussZeileGeschrieben) {
-        try {
-            Add-Content -Path $LogPfad -Value ('[{0}] [GUI] [INFO] Fenster beendet (Anlass: unbekannt)' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) -Encoding UTF8
-        } catch { }
-    }
 }

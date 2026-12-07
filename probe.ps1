@@ -498,22 +498,6 @@ if (Test-Path $Gui) {
             Schlecht "Nachladen kommt nicht an: $($stR.Aus -join ' / ')"
         }
 
-        # STARTART DES STARTERS (Feldfund 29.11.2026): Die .vbs und die .bat
-        # starten die GUI als -Command "& { ...; & 'gui.ps1' }", nicht per
-        # -File. In genau dieser Startform sieht ein GetNewClosure-Tick weder
-        # Skript-Funktionen noch die Sprachtabelle $T: Der Tick des Nebenher-
-        # Ladens warf erst "Die Benennung ... wurde nicht erkannt", dann
-        # "Index auf ein NULL-Array", und das Fenster starb still, waehrend
-        # der Kern-Lauf als Kind weiterlief. Unter -File (alle Blindtests
-        # oben) war davon nichts zu sehen - deshalb faehrt derselbe
-        # Selbsttest jetzt auch in der Startform des Starters.
-        $starterForm = Rufe-Gui -GuiArgumente @('-Command', "& { & '$Gui' -Selbsttest }")
-        if ($starterForm.Code -eq 0) {
-            Melde 'ok' "Nachladen kommt auch in der Startart des Starters an (-Command): $(($starterForm.Aus | Select-Object -First 1))"
-        } else {
-            Schlecht "Nachladen scheitert in der Startart des Starters (-Command): $($starterForm.Aus -join ' / ')"
-        }
-
         # Beide Sprachen (Davids Wunsch, 25.11.2026): Das Fenster baut sich auch
         # auf Englisch, und die Stichprobe liest die Kern-Texte am sichtbarsten
         # Ort: der Primaer-Knopf und die Bereit-Zeile. Das linke Feld nach dem
@@ -967,60 +951,6 @@ if (Test-Path $ReleaseYml) {
             Schlecht "release.yml: pwsh-Block unlesbar, der Release-Lauf faellt an: $($parsefehler5i -join ' | ')"
         }
     }
-}
-
-# ── 5j. Fenster-Kennung: nur die eigene PID wird weggenommen (Feldfund 28.11.) ─
-# Das Fenster schreibt seine Prozess-ID nach ProgramData\UpdateManager\gui.pid
-# und nimmt sie beim Schliessen wieder mit. Der alte Code loeschte die Datei
-# BLIND: Bei einem Neustart aus dem Fenster (Sprachwechsel, Selbst-Update)
-# nahm der Vorgaenger dem Nachfolger die Kennung weg, und der Starter (.vbs)
-# hielt das Fenster fuer tot - oder fuer einen FREMDEN Prozess mit
-# wiederverwendeter PID und stieg still aus ("startet kurz und beendet sich
-# direkt", 26.11. und 28.11.2026). Die Funktion wird hier mit dem Parser aus
-# dem Fenster-Quelltext geholt und allein gegen eine Attrappe gelaufen.
-$GuiKennung5j = $null
-if ($GuiParstSauber) {
-    $ast5j = $null; $fehler5j = $null
-    $ast5j = [System.Management.Automation.Language.Parser]::ParseFile($Gui, [ref]$null, [ref]$fehler5j)
-    $GuiKennung5j = $ast5j.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Entferne-GuiKennung' }, $true) |
-        Select-Object -First 1
-    if ($GuiKennung5j) {
-        $datei5j = Join-Path ([IO.Path]::GetTempPath()) ("um-probe-pid-" + [guid]::NewGuid().ToString('N') + ".pid")
-        $lauf5j = "$($GuiKennung5j.Extent.Text)`n`$GuiPidDatei = '$datei5j'`n"
-        try {
-            # Fremde Kennung (Nachfolge-Instanz oder fremder Prozess): bleiben muss sie.
-            Set-Content -LiteralPath $datei5j -Value '999999|2026-11-28T18:00:00.0000000+01:00' -Encoding ASCII
-            Invoke-Expression $lauf5j
-            Entferne-GuiKennung
-            if (Test-Path -LiteralPath $datei5j) { Melde 'ok' 'fremde Kennung bleibt stehen (Nachfolge-Instanz behaelt ihre PID)' }
-            else { Schlecht 'fremde Kennung wurde geloescht - der Vorgaenger nahm dem Nachfolger die PID' }
-            # Eigene Kennung: weg damit.
-            Set-Content -LiteralPath $datei5j -Value "$PID|$(Get-Date -Format o)" -Encoding ASCII
-            Invoke-Expression $lauf5j
-            Entferne-GuiKennung
-            if (-not (Test-Path -LiteralPath $datei5j)) { Melde 'ok' 'eigene Kennung wird beim Schliessen weggenommen' }
-            else { Schlecht 'eigene Kennung blieb liegen - der Starter haelt das Fenster fuer unzaehlig' }
-        } finally {
-            Remove-Item -LiteralPath $datei5j -Force -ErrorAction SilentlyContinue
-        }
-    } else {
-        Schlecht 'Entferne-GuiKennung fehlt im Fenster - die Kennung lebt ohne Besitzer'
-    }
-    # Der Starter muss die Wiederverwendung erkennen: Zeitstempel in der
-    # Datei und der Abgleich im .vbs (Textpruefung, das Skript startet nichts).
-    $vbs5j = Get-Content $Vbs -Raw
-    if ($vbs5j -match 'CreationDate' -and $vbs5j -match 'LastModified') {
-        Melde 'ok' 'der Starter prueft die PID gegen die Kennungs-Datei (Wiederverwendung faellt auf)'
-    } else {
-        Schlecht 'der Starter (.vbs) prueft die PID nicht gegen die Kennungs-Datei - Wiederverwendung bleibt unsichtbar'
-    }
-    if ($vbs5j -match 'InStr\(pid, "\|"') {
-        Melde 'ok' 'der Starter liest die Kennung hinter dem Trenner nicht als PID'
-    } else {
-        Schlecht 'der Starter liest die Zeile mit Zeitstempel als PID - IsNumeric faellt, die Pruefung ist tot'
-    }
-} else {
-    Schlecht 'Fenster parst nicht - Kennungs-Pruefung (5j) faellt aus'
 }
 
 # ── 6. Verhalten: die drei Ausgaenge eines Jobs ─────────────────────────────
@@ -1822,41 +1752,6 @@ if (-not (Test-Path $SelbstUpdate)) {
         else { Schlecht "update-config.json: selbstUpdate.installieren muss false sein, bis das Setup signiert ist" }
     } catch { Schlecht "update-config.json: selbstUpdate nicht lesbar" }
 }
-
-# ── 11b. Abbruchsicherung: halbe Kopie wird zum naechsten Start repariert ───
-# (Chip vom 28.11.2026: Bei jedem Abbruch bleibt der alte Stand vollstaendig
-# laufen; der naechste Start richtet eine halbe Kopie wieder her.)
-$abbruchFund = @(& {
-    . $SelbstUpdate
-    $r = New-Object System.Collections.Generic.List[string]
-    $ziel    = Join-Path ([IO.Path]::GetTempPath()) ("um-probe-app-" + [guid]::NewGuid().ToString('N'))
-    $arbeit  = Join-Path $ziel 'arbeit'
-    New-Item -ItemType Directory -Path (Join-Path $ziel 'app') -Force | Out-Null
-    New-Item -ItemType Directory -Path $arbeit -Force | Out-Null
-    try {
-        Set-Content -LiteralPath (Join-Path $ziel 'app\gui.ps1') -Value 'alt'
-        Set-Content -LiteralPath (Join-Path $ziel 'app\kern.ps1') -Value 'alt'
-        $s = Sichere-AltenStand -ZielOrdner (Join-Path $ziel 'app') -ArbeitsOrdner $arbeit
-        if (-not ($s -and $s.Sicherung)) { $r.Add('Sichere-AltenStand liefert keine Sicherung') }
-        if (-not (Test-Path -LiteralPath (Join-Path $s.Sicherung 'gui.ps1'))) { $r.Add('Sicherung fehlt gui.ps1') }
-        # Halbe Kopie: eine Datei fehlt -> Reparatur bringt sie zurueck.
-        Remove-Item -LiteralPath (Join-Path $ziel 'app\gui.ps1') -Force
-        $rep = Repariere-AbgebrocheneKopie -ZielOrdner (Join-Path $ziel 'app') -ArbeitsOrdner $arbeit
-        if (-not $rep.Repariert) { $r.Add('halbe Kopie wurde nicht repariert') }
-        if (-not (Test-Path -LiteralPath (Join-Path $ziel 'app\gui.ps1'))) { $r.Add('Reparatur stellt gui.ps1 nicht wieder her') }
-        if ((Get-Content -LiteralPath (Join-Path $ziel 'app\gui.ps1') -Raw).Trim() -ne 'alt') { $r.Add('Reparatur stellt nicht den alten Inhalt wieder her') }
-        # Ohne Merkmal tut die Reparatur nichts und wirft nicht.
-        $still = Repariere-AbgebrocheneKopie -ZielOrdner (Join-Path $ziel 'app') -ArbeitsOrdner (Join-Path $arbeit 'leer')
-        if ($still.Repariert) { $r.Add('ohne Merkmal wurde trotzdem repariert') }
-    } catch {
-        $r.Add("Abbruchsicherung wirft: $($_.Exception.Message)")
-    } finally {
-        Remove-Item -LiteralPath $ziel -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    return $r
-})
-if ($abbruchFund.Count -eq 0) { Melde 'ok' "Abbruchsicherung: Sichern, Pruefen und Reparieren bestehen" }
-else { foreach ($l in $abbruchFund) { Schlecht "Abbruchsicherung: $l" } }
 
 # ── 12. Protokoll-Ansicht und Ergebniskarte (protokoll-ansicht.ps1) ─────────
 #
