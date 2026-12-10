@@ -2486,6 +2486,12 @@ function Invoke-SilentUpdate {
             }
 
             $updatedNames = @()
+            # $fallbackUebernommen gehoert zu Schritt 2a, laeuft aber erst
+            # spaeter weiter unten in die Querbewertung (Zeile
+            # "wingetAbgebrochen"). Lief Schritt 2a gar nicht oder griff der
+            # Einzelfallback nicht, war die Variable ungesetzt, und unter
+            # StrictMode (Probe, Diagnose) warf der Zugriff einen Fehler.
+            $fallbackUebernommen = $false
 
             # Schritt 2a: Normale Pakete via --all aktualisieren
             if ($normalPackages.Count -gt 0) {
