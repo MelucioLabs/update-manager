@@ -250,6 +250,7 @@ if ($UILang -eq "de") {
         "check_found"           = "Paket(e) koennten aktualisiert werden."
         "check_none"            = "Alles aktuell."
         "check_windows"         = "Windows Update:"
+        "check_intel"           = "Intel DSA:"
         "check_sicher_kenn"     = "[Sicherheitsrelevant]"
         "check_sicher_sum"      = "Sicherheitsupdates"
         "store_scan_start"      = "Store-Updates werden im Hintergrund angestossen..."
@@ -287,6 +288,16 @@ if ($UILang -eq "de") {
         "intel_hint"            = "Hinweis: CPU-Treiber werden meist via Windows Update aktualisiert."
         "intel_download"        = "Download: https://www.intel.com/content/www/us/en/support/detect.html"
         "intel_error"           = "Fehler bei Intel-Update"
+        "intel_api_keine"       = "Intel DSA: keine Treiber-Updates offen (Stand: {0})"
+        "intel_api_offen"       = "Intel DSA: {0} Treiber-Updates offen (Stand: {1})"
+        "intel_api_gestoert"    = "Intel DSA erreichbar, aber die Antwort war unlesbar"
+        "intel_api_port"        = "Intel DSA läuft, die Schnittstelle antwortet nicht (Port {0})"
+        "intel_auto_aus"        = "Automatische Intel-Treiber-Installation ist aus (Schalter im Fenster)"
+        "intel_lade"            = "Lade {0} Intel-Treiber-Update(s) herunter ..."
+        "intel_installiere"     = "Installiere {0} Intel-Treiber-Update(s) ..."
+        "intel_install_ok"      = "Intel-Treiber installiert: {0}"
+        "intel_install_fehler"  = "Intel-Treiber fehlgeschlagen: {0}"
+        "intel_neustart"        = "Intel DSA meldet: Neustart ausstehend"
 
         # MSI
         "msi_title"             = "MSI CENTER / LIVE UPDATE"
@@ -565,6 +576,7 @@ if ($UILang -eq "de") {
         "check_found"           = "package(s) could be updated."
         "check_none"            = "Everything up to date."
         "check_windows"         = "Windows Update:"
+        "check_intel"           = "Intel DSA:"
         "check_sicher_kenn"     = "[Security relevant]"
         "check_sicher_sum"      = "security updates"
         "store_scan_start"      = "Triggering Store updates in the background..."
@@ -602,6 +614,16 @@ if ($UILang -eq "de") {
         "intel_hint"            = "Note: CPU drivers are usually updated via Windows Update."
         "intel_download"        = "Download: https://www.intel.com/content/www/us/en/support/detect.html"
         "intel_error"           = "Error during Intel update"
+        "intel_api_keine"       = "Intel DSA: no driver updates pending (as of: {0})"
+        "intel_api_offen"       = "Intel DSA: {0} driver updates pending (as of: {1})"
+        "intel_api_gestoert"    = "Intel DSA reachable, but the answer was unreadable"
+        "intel_api_port"        = "Intel DSA is running, its interface does not answer (port {0})"
+        "intel_auto_aus"        = "Automatic Intel driver installation is off (switch in the window)"
+        "intel_lade"            = "Downloading {0} Intel driver update(s) ..."
+        "intel_installiere"     = "Installing {0} Intel driver update(s) ..."
+        "intel_install_ok"      = "Intel drivers installed: {0}"
+        "intel_install_fehler"  = "Intel drivers failed: {0}"
+        "intel_neustart"        = "Intel DSA reports: restart pending"
 
         # MSI
         "msi_title"             = "MSI CENTER / LIVE UPDATE"
@@ -2251,49 +2273,382 @@ function Update-AMD {
     }
 }
 
+# ============================================
+# INTEL DSA — LOCALE REST-SCHNITTSTELLE
+# ============================================
+# Intel DSA bringt einen eigenen Windows-Dienst mit (DSAService), der alle
+# Viertelstunde selbst scannt und die Ergebnisse ueber eine lokale
+# HTTP-Schnittstelle anbietet — dieselbe, die auch die offizielle
+# DSA-Webseite im Browser benutzt (nachgewiesen im Dienstprotokoll
+# C:\ProgramData\Intel\DSA\Logs\Service\Service*.log: GET/POST gegen
+# /intel/v1.0/...). Der Manager misst dort nach, statt den Tray zu starten
+# und den Menschen klicken zu lassen. Alle Zahlen stammen aus den echten
+# Antworten des Dienstes, nichts wird geschätzt.
+
+$Script:IntelDsaOrigin    = 'https://www.intel.com'   # Pflicht-Header des Dienstes (ohne ihn: 403)
+$Script:IntelDsaLogOrdner = 'C:\ProgramData\Intel\DSA\Logs\Service'
+
+function Test-IntelDsaPing {
+    # Einwort-Pruefung: Antwortet der Dienst auf diesem Port?
+    param([int]$Port)
+    try {
+        $r = Invoke-RestMethod -Uri "http://localhost:$Port/intel/v1.0/ping?id=100" `
+             -Headers @{ 'Origin' = $Script:IntelDsaOrigin } -TimeoutSec 3 -ErrorAction Stop
+        return ($null -ne $r)
+    } catch { return $false }
+}
+
+function Get-IntelDsaPort {
+    <#
+        Der Port des lokalen DSA-Dienstes. Vorgabe aus der Konfiguration
+        (28385), verifiziert mit /ping. Scheitert das, steht der echte Port
+        im neuesten Dienstprotokoll von Intel DSA ("Started listening on
+        port 12345") — dort steht er bei JEDEM Dienststart, der Fallback
+        misst also nach statt zu raten. Beides scheitert: $null.
+    #>
+    param($Konfig)
+    $kandidaten = @()
+    try { if ($Konfig.hardwareVendors.intel.restPort) { $kandidaten += [int]$Konfig.hardwareVendors.intel.restPort } } catch { }
+    $kandidaten += 28385
+
+    foreach ($p in ($kandidaten | Select-Object -Unique)) {
+        if (Test-IntelDsaPing $p) { return $p }
+    }
+
+    # Fallback: neuestes Dienstprotokoll lesen (Dienst schreibt den Port
+    # bei jedem Start hinein; der LETZTE Treffer gilt, auch innerhalb einer Datei).
+    try {
+        $neueste = Get-ChildItem -LiteralPath $Script:IntelDsaLogOrdner -Filter 'Service*.log' -ErrorAction Stop |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 3
+        foreach ($datei in $neueste) {
+            $treffer = Select-String -LiteralPath $datei.FullName -Pattern 'Started listening on port (\d+)' -ErrorAction SilentlyContinue
+            if ($treffer) {
+                $port = [int]$treffer[-1].Matches[0].Groups[1].Value
+                if ((Test-IntelDsaPing $port)) { return $port }
+            }
+        }
+    } catch { }
+    return $null
+}
+
+function Invoke-IntelDsaApi {
+    <#
+        Ein Aufruf gegen die lokale DSA-Schnittstelle. GET ohne Koerper,
+        POST mit JSON-Koerper ($PostBody, z. B. @{ ids = @(123, 456) }).
+        $null bei jedem Fehler — der Aufrufer entscheidet, was das heisst.
+    #>
+    param(
+        [int]$Port,
+        [string]$Pfad,
+        [int]$TimeoutSeconds = 30,
+        $PostBody = $null
+    )
+    try {
+        if ($null -ne $PostBody) {
+            $json = $PostBody | ConvertTo-Json -Compress
+            return Invoke-RestMethod -Uri "http://localhost:$Port$Pfad" -Method Post `
+                -Body $json -ContentType 'application/json' `
+                -Headers @{ 'Origin' = $Script:IntelDsaOrigin } -TimeoutSec $TimeoutSeconds -ErrorAction Stop
+        }
+        return Invoke-RestMethod -Uri "http://localhost:$Port$Pfad" `
+            -Headers @{ 'Origin' = $Script:IntelDsaOrigin } -TimeoutSec $TimeoutSeconds -ErrorAction Stop
+    } catch { return $null }
+}
+
+function Get-IntelDsaScan {
+    <#
+        Der gemessene Stand des DSA-Dienstes: welche Treiber-Updates offen
+        sind, wann der Dienst das zuletzt geprueft hat, ob ein Neustart
+        aussteht. Die Sprache der Namen laeuft mit der Ausgabe des Managers
+        mit (de/de bzw. en/us — andere Werte akzeptiert der Dienst nicht,
+        nachgemessen 13.12.2026: language=en ohne country ist ein 400er).
+    #>
+    param([int]$Port, [string]$Sprache = 'de')
+    $lang = if ($Sprache -eq 'en') { 'en' } else { 'de' }
+    $land = if ($Sprache -eq 'en') { 'us' } else { 'de' }
+    $r = Invoke-IntelDsaApi -Port $Port -TimeoutSeconds 20 `
+        -Pfad "/intel/v1.0/detect/getproductsanddownloads?language=$lang&country=$land&pagesize=50"
+    if ($null -eq $r) { return $null }
+
+    $offen = @()
+    foreach ($u in @($r.PSObject.Properties['AvailableUpdates'] | ForEach-Object { $_.Value })) {
+        $offen += [pscustomobject]@{
+            Id      = [int]$u.Id
+            Name    = [string]$u.Name
+            Version = [string]$u.Version
+        }
+    }
+    $stand = $null
+    try { $stand = ([datetime]$r.LastUpdatedDate).ToString('yyyy-MM-dd HH:mm') } catch { }
+    return [pscustomobject]@{
+        Verfuegbar         = $offen
+        Stand              = $stand
+        NeustartAusstehend = [bool]$r.IsWaitingForReboot
+    }
+}
+
+function Wait-IntelDsaDownload {
+    <#
+        Auf das Ende des Downloads warten. KEIN Status-Zauber: Das Ende ist
+        erreicht, wenn BytesDownloaded die volle Groesse erreicht hat oder der
+        Dienst einen Fehlercode nennt oder den Eintrag fallen laesst — alles
+        gemessene Werte, nichts davon ist gedeutet. (Nachgemessen am 13.12.:
+        Erledigte bleiben MIT Status 5 in der Liste stehen; wer auf
+        "Verschwinden" wartet, wartet fuer immer.)
+    #>
+    param(
+        [int]$Port,
+        [int[]]$Ids,
+        [int]$TimeoutSeconds
+    )
+    $frist = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $frist) {
+        $antwort = Invoke-IntelDsaApi -Port $Port -Pfad '/intel/v1.0/download/progress' -TimeoutSeconds 15
+        if ($null -ne $antwort) {
+            $liste = @($antwort.PSObject.Properties['Downloads'] | ForEach-Object { $_.Value })
+            $offen = @()
+            foreach ($id in $Ids) {
+                $e = @($liste | Where-Object { [int]$_.Id -eq $id })
+                if ($e.Count -eq 0) { continue }                                  # raus aus der Liste
+                if ($e[0].PSObject.Properties['ErrorCode'] -and $e[0].ErrorCode) { continue }
+                $groesse = 0
+                try { $groesse = [long]$e[0].Size } catch { }
+                if ($groesse -gt 0 -and [long]$e[0].BytesDownloaded -ge $groesse) { continue }
+                $offen += $id
+                $mb = [int]($groesse / 1MB); $da = [int]($e[0].BytesDownloaded / 1MB)
+                Write-Host "   ... $da / $mb MB" -ForegroundColor $ColorInfo
+            }
+            if ($offen.Count -eq 0) { return $true }
+        }
+        Start-Sleep -Seconds 5
+    }
+    return $false
+}
+
+function Get-IntelDsaVerdict {
+    <#
+        Das Urteil ueber eine laufende Installation aus der Buchhaltung des
+        DSA-Dienstes lesen (install-history.json): Der Dienst schreibt dort
+        JEDE abgeschlossene Installation hinein, mit Status und Zeitstempel.
+        Nur Eintraege MIT Zeitstempel NACH dem Beginn dieses Versuchs
+        zaehlen — aeltere Erfolge sind kein neues Ergebnis. Der Rueckgabewert
+        nennt je ID, ob ein frischer Eintrag existiert und was sein Status
+        sagt (alles ausser 'Success' ist kein Erfolg).
+    #>
+    param([string]$HistoriePfad, [int[]]$Ids, [datetime]$Beginn)
+    try {
+        $historie = Get-Content -LiteralPath $HistoriePfad -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch { return $null }
+    $urteil = @{}
+    foreach ($id in $Ids) {
+        $frisch = @($historie | Where-Object {
+            [int]$_.Id -eq $id -and $_.PSObject.Properties['Timestamp'] -and
+            ([datetime]::Parse($_.Timestamp, [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()) -ge $Beginn.ToUniversalTime()
+        })
+        $neu = @($frisch | Sort-Object Timestamp -Descending | Select-Object -First 1)
+        $urteil[$id] = if ($neu.Count -gt 0 -and "$($neu[0].Status)" -eq 'Success') { 'Erfolg' } else { 'Frisch' }
+        if ($neu.Count -eq 0) { $urteil[$id] = 'Offen' }
+    }
+    return $urteil
+}
+
+function Wait-IntelDsaInstallation {
+    <#
+        Auf das Ende der Installation warten. Wieder kein Status-Zauber: Die
+        Install-Eintraege bleiben auch nach Erfolg in der Fortschrittsliste
+        stehen (13.12. nachgemessen, Status 7 bei zwei erfolgreichen
+        Installationen). Das verlaessliche Ende ist der frische Eintrag in
+        der DSA-Buchhaltung — der Dienst schreibt ihn, wenn er fertig ist.
+        Der Fortschritt dient nur der Anzeige.
+    #>
+    param(
+        [int]$Port,
+        [int[]]$Ids,
+        [string]$HistoriePfad,
+        [datetime]$Beginn,
+        [int]$TimeoutSeconds
+    )
+    $frist = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $frist) {
+        $antwort = Invoke-IntelDsaApi -Port $Port -Pfad '/intel/v1.0/install/progress' -TimeoutSeconds 15
+        if ($null -ne $antwort) {
+            $liste = @($antwort.PSObject.Properties['Installs'] | ForEach-Object { $_.Value })
+            foreach ($id in $Ids) {
+                $e = @($liste | Where-Object { [int]$_.Id -eq $id })
+                if ($e.Count -and $e[0].PSObject.Properties['ErrorCode'] -and $e[0].ErrorCode) {
+                    Write-Host "   ... ErrorCode $($e[0].ErrorCode)" -ForegroundColor $ColorWarning
+                }
+            }
+        }
+        $urteil = Get-IntelDsaVerdict -HistoriePfad $HistoriePfad -Ids $Ids -Beginn $Beginn
+        if ($null -ne $urteil -and -not (@($urteil.Values) -contains 'Offen')) { return $urteil }
+        Start-Sleep -Seconds 5
+    }
+    return $null
+}
+
+function Install-IntelDsaUpdates {
+    <#
+        Download und Installation ueber die lokale DSA-Schnittstelle anstossen
+        (dieselben Aufrufe, die die offizielle DSA-Seite macht, am 13.12.2026
+        nachgemessen: POST /download und /install mit {"ids":[...]}). Das
+        Endergebnis stammt aus der DSA-Buchhaltung, nicht aus dem Verlauf.
+    #>
+    param(
+        [int]$Port,
+        [object[]]$Updates,
+        $Konfig,
+        [datetime]$Beginn,
+        [string]$HistoriePfad = 'C:\ProgramData\Intel\DSA\Data\install-history.json'
+    )
+    $ids = @($Updates | ForEach-Object { [int]$_.Id })
+    $namen = @{}
+    foreach ($u in $Updates) { $namen[[int]$u.Id] = $u.Name }
+
+    $dlGrenze = 1800
+    $inGrenze = 1800
+    try { if ($Konfig.hardwareVendors.intel.downloadTimeoutSeconds) { $dlGrenze = [int]$Konfig.hardwareVendors.intel.downloadTimeoutSeconds } } catch { }
+    try { if ($Konfig.hardwareVendors.intel.installTimeoutSeconds)   { $inGrenze = [int]$Konfig.hardwareVendors.intel.installTimeoutSeconds } } catch { }
+
+    Write-Host ($T['intel_lade'] -f $ids.Count) -ForegroundColor $ColorInfo
+    Write-Log ($T['intel_lade'] -f $ids.Count) "INFO"
+    $null = Invoke-IntelDsaApi -Port $Port -Pfad '/intel/v1.0/download' -PostBody @{ ids = $ids } -TimeoutSeconds 30
+    if (-not (Wait-IntelDsaDownload -Port $Port -Ids $ids -TimeoutSeconds $dlGrenze)) {
+        Write-Log "$($T['intel_install_fehler']): Download-Zeitgrenze ($dlGrenze s)" "ERROR"
+        return @{ Ok = @(); Fehler = $namen.Values }
+    }
+
+    Write-Host ($T['intel_installiere'] -f $ids.Count) -ForegroundColor $ColorInfo
+    Write-Log ($T['intel_installiere'] -f $ids.Count) "INFO"
+    $null = Invoke-IntelDsaApi -Port $Port -Pfad '/intel/v1.0/install' -PostBody @{ ids = $ids } -TimeoutSeconds 30
+    $urteil = Wait-IntelDsaInstallation -Port $Port -Ids $ids -HistoriePfad $HistoriePfad -Beginn $Beginn -TimeoutSeconds $inGrenze
+    if ($null -eq $urteil) {
+        # Zeitgrenze gerissen: Der Ausgang ist UNGEKLAERT, nicht erfunden —
+        # niemand steht hier als Erfolg drin, der nicht in der Buchhaltung ist.
+        Write-Log "$($T['intel_install_fehler']): Installations-Zeitgrenze ($inGrenze s)" "ERROR"
+        return @{ Ok = @(); Fehler = $namen.Values }
+    }
+    $ok = @(); $fehler = @()
+    foreach ($id in $ids) {
+        if ($urteil[$id] -eq 'Erfolg') { $ok += $namen[$id] } else { $fehler += $namen[$id] }
+    }
+    return @{ Ok = $ok; Fehler = $fehler }
+}
+
 function Update-Intel {
+    <#
+        Intel-Treiber: MESSEN statt starten. Der DSA-Dienst scannt selbst
+        (alle Viertelstunde, nachgewiesen in seinem Protokoll) — hier wird
+        nur gelesen, was er gefunden hat. Erst mit dem Schalter
+        hardwareVendors.intel.autoInstall (Vorgabe AUS, Knopf im Fenster)
+        werden Download und Installation angestossen. Ist die Schnittstelle
+        nicht erreichbar, greift der alte Weg: DSA-Tray starten.
+    #>
     param($Hardware)
     Set-LogQuelle 'Treiber'
     if (-not $Hardware.HasIntel) { return }
     if ($Global:Config -and -not $Global:Config.hardwareVendors.intel.enabled) { return }
 
     Show-SectionHeader $T['intel_title']
-    Write-Log "Checking Intel drivers..." "INFO"
+    Write-Log "Checking Intel drivers via DSA interface..." "INFO"
 
     try {
-        if (Get-Process | Where-Object { $_.ProcessName -like "*DSA*" }) {
-            Write-Host "$($T['intel_running'])`n" -ForegroundColor $ColorSuccess
-            Write-Log "Intel DSA already running" "SUCCESS"
+        $dienst = Get-Service -Name 'DSAService' -ErrorAction SilentlyContinue
+        if (-not $dienst) {
+            Write-Host "$($T['intel_not_found'])`n" -ForegroundColor $ColorWarning
+            Write-Host $T['intel_hint'] -ForegroundColor $ColorInfo
+            Write-Host "$($T['intel_download'])`n" -ForegroundColor $ColorInfo
+            Write-Log $T['intel_not_found'] "WARNING"
             return
         }
 
-        $intelPaths = @(
-            "C:\Program Files (x86)\Intel\Driver and Support Assistant\DSATray.exe",
-            "C:\Program Files (x86)\Intel\Driver and Support Assistant\x86\DSATray.exe",
-            "C:\Program Files\Intel\Driver and Support Assistant\DSATray.exe"
-        )
-        if ($Global:Config -and $Global:Config.hardwareVendors.intel.dsaPath) {
-            $intelPaths = @($Global:Config.hardwareVendors.intel.dsaPath) + $Global:Config.hardwareVendors.intel.alternativePaths
+        $port = Get-IntelDsaPort -Konfig $Global:Config
+        if (-not $port) {
+            # Schnittstelle nicht erreichbar: ehrlich melden, alter Weg als
+            # Rueckzug (Tray starten, Mensch entscheidet im DSA-Fenster).
+            $nenn = 28385
+            try { if ($Global:Config.hardwareVendors.intel.restPort) { $nenn = [int]$Global:Config.hardwareVendors.intel.restPort } } catch { }
+            Write-Host ($T['intel_api_port'] -f $nenn) -ForegroundColor $ColorWarning
+            Write-Log ($T['intel_api_port'] -f $nenn) "WARNING"
+            Start-IntelDsaTray
+            return
         }
 
-        foreach ($path in $intelPaths) {
-            if (Test-Path $path) {
-                Write-Host $T['intel_starting'] -ForegroundColor $ColorInfo
-                Start-Process $path -ErrorAction SilentlyContinue
-                Write-Host "$($T['intel_started'])`n" -ForegroundColor $ColorSuccess
-                Write-Log "Intel DSA launched: $path" "SUCCESS"
-                return
-            }
+        $scan = Get-IntelDsaScan -Port $port -Sprache $UILang
+        if ($null -eq $scan) {
+            Write-Host $T['intel_api_gestoert'] -ForegroundColor $ColorWarning
+            Write-Log $T['intel_api_gestoert'] "ERROR"
+            Start-IntelDsaTray
+            return
         }
 
-        Write-Host "$($T['intel_not_found'])`n" -ForegroundColor $ColorWarning
-        Write-Host $T['intel_hint'] -ForegroundColor $ColorInfo
-        Write-Host "$($T['intel_download'])`n" -ForegroundColor $ColorInfo
-        Write-Log $T['intel_not_found'] "WARNING"
+        if ($scan.NeustartAusstehend) {
+            Write-Host $T['intel_neustart'] -ForegroundColor $ColorWarning
+            Write-Log $T['intel_neustart'] "WARNING"
+        }
+
+        if ($scan.Verfuegbar.Count -eq 0) {
+            Write-Host "$(($T['intel_api_keine'] -f $scan.Stand))`n" -ForegroundColor $ColorSuccess
+            Write-Log ($T['intel_api_keine'] -f $scan.Stand) "SUCCESS"
+            return
+        }
+
+        foreach ($u in $scan.Verfuegbar) {
+            Write-Host "   $($u.Name) $($u.Version)" -ForegroundColor White
+        }
+        Write-Host "   $($T['intel_api_offen'] -f $scan.Verfuegbar.Count, $scan.Stand)`n" -ForegroundColor $ColorWarning
+        Write-Log ($T['intel_api_offen'] -f $scan.Verfuegbar.Count, $scan.Stand) "WARNING"
+
+        $autoInstall = $false
+        try { if ($Global:Config.hardwareVendors.intel.autoInstall -is [bool]) { $autoInstall = $Global:Config.hardwareVendors.intel.autoInstall } } catch { }
+        if (-not $autoInstall) {
+            Write-Host $T['intel_auto_aus'] -ForegroundColor $ColorInfo
+            Write-Log $T['intel_auto_aus'] "INFO"
+            return
+        }
+
+        $beginn = Get-Date
+        $ergebnis = Install-IntelDsaUpdates -Port $port -Updates $scan.Verfuegbar -Konfig $Global:Config -Beginn $beginn
+        if (@($ergebnis.Fehler).Count -gt 0) {
+            Write-Host "   $($T['intel_install_fehler']): $(@($ergebnis.Fehler) -join ', ')" -ForegroundColor $ColorError
+            Write-Log "$($T['intel_install_fehler']): $(@($ergebnis.Fehler) -join ', ')" "ERROR"
+        }
+        if (@($ergebnis.Ok).Count -gt 0) {
+            Write-Host "   $($T['intel_install_ok']): $(@($ergebnis.Ok) -join ', ')`n" -ForegroundColor $ColorSuccess
+            Write-Log "$($T['intel_install_ok']): $(@($ergebnis.Ok) -join ', ')" "SUCCESS"
+        }
     } catch {
         Write-Log "$($T['intel_error']): $($_.Exception.Message)" "ERROR"
         Write-Host "$($T['error_prefix']): $($_.Exception.Message)`n" -ForegroundColor $ColorError
     }
+}
+
+function Start-IntelDsaTray {
+    <# Der alte Weg: DSA-Fenster aufmachen, der Mensch klickt. #>
+    if (Get-Process | Where-Object { $_.ProcessName -like "*DSA*" }) {
+        Write-Host "$($T['intel_running'])`n" -ForegroundColor $ColorSuccess
+        Write-Log "Intel DSA already running" "SUCCESS"
+        return
+    }
+    $intelPaths = @(
+        "C:\Program Files (x86)\Intel\Driver and Support Assistant\DSATray.exe",
+        "C:\Program Files (x86)\Intel\Driver and Support Assistant\x86\DSATray.exe",
+        "C:\Program Files\Intel\Driver and Support Assistant\DSATray.exe"
+    )
+    if ($Global:Config -and $Global:Config.hardwareVendors.intel.dsaPath) {
+        $intelPaths = @($Global:Config.hardwareVendors.intel.dsaPath) + @($Global:Config.hardwareVendors.intel.alternativePaths)
+    }
+    foreach ($path in $intelPaths) {
+        if (Test-Path $path) {
+            Write-Host $T['intel_starting'] -ForegroundColor $ColorInfo
+            Start-Process $path -ErrorAction SilentlyContinue
+            Write-Host "$($T['intel_started'])`n" -ForegroundColor $ColorSuccess
+            Write-Log "Intel DSA launched: $path" "SUCCESS"
+            return
+        }
+    }
+    Write-Host "$($T['intel_not_found'])`n" -ForegroundColor $ColorWarning
+    Write-Log $T['intel_not_found'] "WARNING"
 }
 
 function Update-MSI {
@@ -2748,6 +3103,50 @@ function Invoke-SilentUpdate {
         }
     }
 
+    # --- Intel DSA: Scan lesen; Installation nur mit Davids Schalter ---
+    # Der DSA-Dienst scannt selbst, hier wird nur gelesen und erzaehlt, was
+    # offen ist. Installiert wird NAECHTLICH nur bei
+    # hardwareVendors.intel.autoInstall = true (Vorgabe AUS, Knopf im
+    # Fenster) — Treiber-Installationen sind kein stiller Vorgang.
+    Set-LogQuelle 'Treiber'
+    if ($Global:Config -and -not $Global:Config.hardwareVendors.intel.enabled) {
+        # abgeschaltet: still, wie bei den anderen Quellen auch
+    } elseif (-not (Get-Service -Name 'DSAService' -ErrorAction SilentlyContinue)) {
+        # kein DSA auf der Maschine: kein Befund, keine Zeile
+    } else {
+        try {
+            $port = Get-IntelDsaPort -Konfig $Global:Config
+            $scan = if ($port) { Get-IntelDsaScan -Port $port -Sprache $UILang } else { $null }
+            if ($null -eq $scan) {
+                Write-Log $T['intel_api_gestoert'] "ERROR"
+                $errors += "Intel DSA: $($T['intel_api_gestoert'])"
+            } elseif ($scan.Verfuegbar.Count -eq 0) {
+                Write-Log ($T['intel_api_keine'] -f $scan.Stand) "SUCCESS"
+            } else {
+                $autoInstall = $false
+                try { if ($Global:Config.hardwareVendors.intel.autoInstall -is [bool]) { $autoInstall = $Global:Config.hardwareVendors.intel.autoInstall } } catch { }
+                if (-not $autoInstall) {
+                    # Offen, aber nicht angewachsen: zaehlt als Befund, nicht
+                    # als Fehler — der naechste Morgen MUSS dazulernen koennen.
+                    Write-Log "$($T['intel_api_offen'] -f $scan.Verfuegbar.Count, $scan.Stand). $($T['intel_auto_aus'])" "WARNING"
+                } else {
+                    $beginn = Get-Date
+                    $ergebnis = Install-IntelDsaUpdates -Port $port -Updates $scan.Verfuegbar -Konfig $Global:Config -Beginn $beginn
+                    if (@($ergebnis.Fehler).Count -gt 0) {
+                        Write-Log "$($T['intel_install_fehler']): $(@($ergebnis.Fehler) -join ', ')" "ERROR"
+                        $errors += "Intel DSA: $($T['intel_install_fehler'])"
+                    }
+                    if (@($ergebnis.Ok).Count -gt 0) {
+                        Write-Log "$($T['intel_install_ok']): $(@($ergebnis.Ok) -join ', ')" "SUCCESS"
+                    }
+                }
+            }
+        } catch {
+            $errors += "Intel DSA: $($_.Exception.Message)"
+            Write-Log "Intel DSA error: $($_.Exception.Message)" "ERROR"
+        }
+    }
+
     # --- BIOS: nur messen und melden (bios-stand.ps1), nie einspielen ---
     try { $null = Show-BiosStand } catch { Write-Log "BIOS: Messung fehlgeschlagen ($($_.Exception.Message))" "WARNING" }
 
@@ -3143,6 +3542,31 @@ function Show-OffeneUpdates {
                 Write-Host "   $($T['check_none'])`n" -ForegroundColor $ColorSuccess
             }
             Write-WindowsWeitereUpdates -Bekannt $wu.Titel -TimeoutSeconds $wuGrenze
+        }
+    }
+
+    # Intel DSA (13.12.2026): Der DSA-Dienst scannt selbst, hier wird nur
+    # gelesen, was er gefunden hat — "Nachsehen" ohne anzufassen. Ohne
+    # laufenden DSA-Dienst steht hier nichts: Ein Intel-PC ohne DSA ist kein
+    # offenes Update, und eine Meldung darueber waere Rauschen.
+    if (-not ($Global:Config -and -not $Global:Config.hardwareVendors.intel.enabled)) {
+        if (Get-Service -Name 'DSAService' -ErrorAction SilentlyContinue) {
+            Write-Host $T['check_intel'] -ForegroundColor $ColorInfo
+            $port = Get-IntelDsaPort -Konfig $Global:Config
+            $scan = if ($port) { Get-IntelDsaScan -Port $port -Sprache $UILang } else { $null }
+            if ($null -eq $scan) {
+                Write-Host "   $($T['intel_api_gestoert'])`n" -ForegroundColor $ColorWarning
+                Write-Log $T['intel_api_gestoert'] "WARNING"
+            } elseif ($scan.Verfuegbar.Count -gt 0) {
+                foreach ($u in $scan.Verfuegbar) {
+                    Write-Host "   $($u.Name) $($u.Version)" -ForegroundColor White
+                }
+                Write-Host "   $($scan.Verfuegbar.Count) $($T['check_found'])`n" -ForegroundColor $ColorWarning
+                Write-Log "$($T['check_intel']) $($scan.Verfuegbar.Count)" "WARNING"
+            } else {
+                Write-Host "   $($T['check_none'])`n" -ForegroundColor $ColorSuccess
+                Write-Log ($T['intel_api_keine'] -f $scan.Stand) "SUCCESS"
+            }
         }
     }
 }

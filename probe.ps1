@@ -1211,6 +1211,12 @@ function Invoke-ProcessWithTimeout { param($FilePath, $ArgumentList, $TimeoutSec
     return @{ TimedOut = $false; Output = @(); ExitCode = 0 } }
 function Test-WingetBenutzerPaket { param($Id) $script:BenutzerIds -contains $Id }
 function Update-BenutzerPakete { param($Ids) $script:NachlaufMit = @($Ids); return @($script:NachlaufErgebnis) }
+function Get-Service { param($Name, $ErrorAction) if ($script:DsaDa -and $Name -eq 'DSAService') { [pscustomobject]@{ Name = 'DSAService' } } else { $null } }
+function Get-IntelDsaPort { if ($script:DsaDa) { 24444 } else { $null } }
+function Get-IntelDsaScan { if ($script:DsaDa) { [pscustomobject]@{ Verfuegbar = @($script:DsaUpdates); Stand = '2026-12-13 11:51'; NeustartAusstehend = $false } } else { $null } }
+function Install-IntelDsaUpdates { param($Port, $Updates, $Konfig, $Beginn, $HistoriePfad)
+    $script:InstallMit = (@($Updates) | ForEach-Object { $_.Id }) -join ','
+    @{ Ok = @('Intel Wi-Fi'); Fehler = @() } }
 __FUNKTIONEN__
 $zeile = { param($n, $i) '{0,-7}{1,-11}{2,-8}{3,-10}{4}' -f $n, $i, '1.0', '1.1', 'winget' }
 $tabelle = @(
@@ -1229,11 +1235,20 @@ switch ($Fall) {
     'benutzer' { $script:Liste = $zwei; $script:BenutzerIds = @('Test.Beta'); $script:NachlaufErgebnis = @('Test.Beta') }
     'rest'     { $script:Liste = $zwei; $script:BenutzerIds = @('Test.Beta'); $script:NachlaufErgebnis = @() }
     'maschine' { $script:Liste = $zwei }
+    'intel'    { $script:Liste = [pscustomobject]@{ Zustand = 'ok'; Ausgabe = @('Es wurden keine installierten Pakete gefunden.'); Fehler = $null; Sekunden = 3 }
+                 $script:DsaDa = $true
+                 $script:DsaUpdates = @([pscustomobject]@{ Id = 932855; Name = 'Intel Wi-Fi'; Version = '24.90.0.3' },
+                                        [pscustomobject]@{ Id = 932829; Name = 'Intel Bluetooth'; Version = '24.90.0.3' }) }
+    'intelauto'{ $script:Liste = [pscustomobject]@{ Zustand = 'ok'; Ausgabe = @('Es wurden keine installierten Pakete gefunden.'); Fehler = $null; Sekunden = 3 }
+                 $script:DsaDa = $true
+                 $script:DsaUpdates = @([pscustomobject]@{ Id = 932855; Name = 'Intel Wi-Fi'; Version = '24.90.0.3' })
+                 $Global:Config = '{"hardwareVendors":{"intel":{"enabled":true,"autoInstall":true}}}' | ConvertFrom-Json }
 }
 try { Invoke-SilentUpdate 6>$null | Out-Null } finally { Remove-Item -LiteralPath $LogFile -ErrorAction SilentlyContinue }
 [pscustomobject]@{
     Log = ($script:Log -join "`n"); AllGerufen = $script:AllGerufen
     Gemeldet = $script:Gemeldet; NachlaufMit = (@($script:NachlaufMit) -join ',')
+    InstallMit = ($script:InstallMit)
 } | ConvertTo-Json -Compress
 '@
         $stillblock = $stillblock.Replace('__TEXTE__', $texte).Replace('__FUNKTIONEN__', $fnStill)
@@ -1281,6 +1296,20 @@ try { Invoke-SilentUpdate 6>$null | Out-Null } finally { Remove-Item -LiteralPat
             } elseif ($m.NachlaufMit) {
                 Schlecht "stiller Lauf: ein Maschinen-Paket ging in den unerhoehten Nachlauf ('$($m.NachlaufMit)')"
             } else { Schlecht "stiller Lauf: ein offen gebliebenes Maschinen-Paket wird nicht genannt" }
+
+            # Intel offen, Schalter aus: Zaehlt als Warnung, installiert NICHT.
+            $i = & $laufe 'intel'
+            if ($i.Log -match 'WARNING\|intel_api_offen' -and $i.Log -match 'intel_auto_aus' -and
+                -not $i.InstallMit -and $i.Log -match '\[SILENT-DONE\]') {
+                Melde 'ok' "stiller Lauf: offene Intel-Treiber ohne Schalter werden genannt, nicht installiert"
+            } else { Schlecht "stiller Lauf: Intel ohne Schalter verhaelt sich falsch (Install '$($i.InstallMit)')" }
+
+            # Intel offen, Schalter an: Installation laeuft, Erfolg aus der Buchhaltung.
+            $ia = & $laufe 'intelauto'
+            if ($ia.InstallMit -eq '932855' -and $ia.Log -match 'SUCCESS\|intel_install_ok' -and
+                $ia.Log -match '\[SILENT-DONE\]' -and $ia.Gemeldet -eq 0) {
+                Melde 'ok' "stiller Lauf: mit Schalter werden Intel-Treiber installiert und erzaehlt"
+            } else { Schlecht "stiller Lauf: Intel mit Schalter installiert nicht oder meldet falsch (Install '$($ia.InstallMit)')" }
         } catch {
             Schlecht "Probe des stillen Laufs liess sich nicht auswerten: $($_.Exception.Message)"
         } finally {
@@ -2132,6 +2161,129 @@ if (Test-Path $Sprach) {
 } else {
     Schlecht 'gui-sprache.ps1 fehlt fuer die Einstellungs-Pruefung (Sektion 14)'
 }
+
+# ── 15. Intel DSA: Port-Fallback, Scan-Parsen, Install-Buchhaltung ───────────
+# Die Intel-Schnittstelle ist kein Netz-Call ins Blaue: Der DSA-Dienst laeuft
+# lokal. Geprueft wird gegen erfundene Antworten (Mock), nicht gegen den
+# echten Dienst — ein Test, der davon abhaengt, dass DSA heute laeuft, ist
+# keiner. Der echte Lauf auf dieser Maschine ist der Probe-Scan im Protokoll.
+$fns = @('Test-IntelDsaPing', 'Get-IntelDsaPort', 'Invoke-IntelDsaApi', 'Get-IntelDsaScan',
+             'Wait-IntelDsaDownload', 'Get-IntelDsaVerdict', 'Wait-IntelDsaInstallation', 'Install-IntelDsaUpdates')
+$baum15 = [System.Management.Automation.Language.Parser]::ParseFile($Kern, [ref]$null, [ref]$null)
+$quelle15 = ''
+    foreach ($name15 in $fns) {
+        $gesucht15 = $name15
+        $f = $baum15.FindAll({ param($k) $k -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $k.Name -eq $gesucht15 }, $true) | ForEach-Object { $_.Extent.Text }
+        if (-not $f) { Schlecht "Intel-Funktion fehlt im Kern: $gesucht15" } else { $quelle15 += "$f`n" }
+    }
+    if ($quelle15 -and -not ($Fehler | Where-Object { $_ -match 'Intel-Funktion' })) {
+        $temp15 = Join-Path ([System.IO.Path]::GetTempPath()) ("um-intel-{0}" -f [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $temp15 | Out-Null
+        try {
+            # Mock-Umgebung: Origin-Header wie der echte Dienst verlangt,
+            # Ping nur auf dem Port aus dem Protokoll-Fallback, die API
+            # antwortet mit erfundenen, aber realistischen Koerpern.
+            $Script:IntelDsaOrigin = 'https://www.intel.com'
+            $Script:IntelDsaLogOrdner = $temp15
+            $script:IntelMockPort = 29999
+            function Invoke-RestMethod {
+                param($Uri, $Method, $Body, $ContentType, $Headers, $TimeoutSec)
+                if ($Uri -match "localhost:29999/intel/v1\.0/ping") { return @{ id = 200 } }
+                throw "403 (erfunden): $Uri"
+            }
+            $T = @{
+                'intel_lade' = 'Lade {0} Intel-Treiber-Update(s) herunter ...'
+                'intel_installiere' = 'Installiere {0} Intel-Treiber-Update(s) ...'
+                'intel_install_ok' = 'Intel-Treiber installiert: {0}'
+                'intel_install_fehler' = 'Intel-Treiber fehlgeschlagen: {0}'
+                'intel_error' = 'Fehler bei Intel-Update'
+            }
+            function Write-Log { param($Message, $Level = 'INFO') }
+            $ColorInfo = 'Cyan'
+
+            # (a) Port-Fallback misst aus dem DSA-Dienstprotokoll
+            Set-Content -LiteralPath (Join-Path $temp15 'Service20261213.log') -Encoding UTF8 -Value @(
+                '12/13/2026 05:28:08.197 +01:00  4428:07  Information  DSARestService.RestHttpListener  StartListening  ()  Started listening on port 28111  {  }',
+                '12/13/2026 07:00:00.000 +01:00  4428:07  Information  DSARestService.RestHttpListener  StartListening  ()  Started listening on port 29999  {  }'
+            )
+            $port15 = & ([scriptblock]::Create($quelle15 + "`n" + 'Get-IntelDsaPort -Konfig $null'))
+            if ($port15 -eq 29999) { Melde 'ok' "Port-Fallback: der LETZTE Eintrag im Dienstprotokoll gewinnt ($port15)" }
+            else { Schlecht "Port-Fallback: $port15 statt 29999 (letzter Protokolleintrag)" }
+
+            # Ohne erreichbaren Dienst (Protokoll weg, Ping geht daneben)
+            $leeres15 = Join-Path $temp15 'leer'
+            New-Item -ItemType Directory -Path $leeres15 | Out-Null
+            $Script:IntelDsaLogOrdner = $leeres15
+            $kein15 = & ([scriptblock]::Create($quelle15 + "`n" + 'Get-IntelDsaPort -Konfig $null'))
+            if ($null -eq $kein15) { Melde 'ok' 'ohne erreichbaren DSA-Dienst: kein Port, kein Raten' }
+            else { Schlecht "ohne DSA-Dienst kommt ein Port zurueck: $kein15" }
+            $Script:IntelDsaLogOrdner = $temp15
+
+            # (b) Scan-Antwort parsen: zwei offen, Stand, Neustart-Flag
+            $antwort15 = [pscustomobject]@{
+                AvailableUpdates = @(
+                    [pscustomobject]@{ Id = 932855; Name = 'Intel Wi-Fi 24.90.0'; Version = '24.90.0.3' }
+                    [pscustomobject]@{ Id = 932829; Name = 'Intel Bluetooth 24.90.0'; Version = '24.90.0.3' }
+                )
+                LastUpdatedDate = '2026-12-13T11:51:03+01:00'
+                IsWaitingForReboot = $true
+            }
+            function Invoke-RestMethod {
+                param($Uri, $Method, $Body, $ContentType, $Headers, $TimeoutSec)
+                if ($Uri -match 'ping') { return @{ id = 200 } }
+                if ($Uri -match 'getproductsanddownloads') { return $antwort15 }
+                throw "404 (erfunden): $Uri"
+            }
+            $scan15 = & ([scriptblock]::Create($quelle15 + "`n" + 'Get-IntelDsaScan -Port 29999'))
+            if ($scan15 -and @($scan15.Verfuegbar).Count -eq 2 -and $scan15.Verfuegbar[0].Id -eq 932855 -and $scan15.NeustartAusstehend) {
+                Melde 'ok' "Scan-Antwort: 2 Updates, Neustart-Flag erkannt (Stand $($scan15.Stand))"
+            } else { Schlecht "Scan-Antwort falsch gelesen: $(($scan15 | ConvertTo-Json -Compress))" }
+
+            # (c) Install: Download an Bytes messen, Urteil nur aus der
+            # DSA-Buchhaltung; alte Eintraege zaehlen nicht.
+            $script:IntelMockApi = @{}
+            function Invoke-RestMethod {
+                param($Uri, $Method, $Body, $ContentType, $Headers, $TimeoutSec)
+                if ($Uri -match 'ping') { return @{ id = 200 } }
+                if ($Uri -match '/download$') { $script:IntelMockApi['download'] = $Body; return $null }
+                if ($Uri -match 'download/progress') {
+                    return [pscustomobject]@{ Downloads = @(
+                        [pscustomobject]@{ Id = 932855; Size = 66323056; BytesDownloaded = 66323056; ErrorCode = $null }
+                        [pscustomobject]@{ Id = 932829; Size = 72017120; BytesDownloaded = 72017120; ErrorCode = $null }
+                    ) }
+                }
+                if ($Uri -match '/install$') { $script:IntelMockApi['install'] = $Body; return $null }
+                if ($Uri -match 'install/progress') {
+                    return [pscustomobject]@{ Installs = @(
+                        [pscustomobject]@{ Id = 932855; Status = 7; ErrorCode = $null }
+                        [pscustomobject]@{ Id = 932829; Status = 7; ErrorCode = $null }
+                    ) }
+                }
+                if ($Uri -match 'getproductsanddownloads') { return $antwort15 }
+                throw "404 (erfunden): $Uri"
+            }
+            $historie15 = Join-Path $temp15 'install-history.json'
+            $jetzt15 = [datetime]::UtcNow
+            @(
+                @{ Id = 932855; Timestamp = $jetzt15.ToString('o'); Status = 'Success' },
+                @{ Id = 932829; Timestamp = $jetzt15.AddDays(-2).ToString('o'); Status = 'Success' },
+                @{ Id = 932829; Timestamp = $jetzt15.ToString('o'); Status = 'Failed' }
+            ) | ConvertTo-Json | Set-Content -LiteralPath $historie15 -Encoding UTF8
+            # Beginn VOR die Attrappe legen: Der echte Dienst schreibt die
+            # Historie erst NACH dem Installationsbeginn, die Attrappe liegt
+            # schon fertig da, bevor der Versuch anlaeuft.
+            $ergebnis15 = & ([scriptblock]::Create($quelle15 + "`n" + 'Install-IntelDsaUpdates -Port 29999 -Updates $antwort15.AvailableUpdates -Konfig $null -Beginn ([datetime]::Now.AddSeconds(-30)) -HistoriePfad ' + "'$historie15'"))
+            if (@($ergebnis15.Ok).Count -eq 1 -and @($ergebnis15.Fehler).Count -eq 1) {
+                Melde 'ok' 'Install-Buchhaltung: Erfolg und Fehlschlag aus der DSA-Historie, alte Eintraege zaehlen nicht'
+            } else { Schlecht "Install-Buchhaltung falsch: Ok=$(@($ergebnis15.Ok).Count) Fehler=$(@($ergebnis15.Fehler).Count)" }
+            if ($script:IntelMockApi['download'] -match '932855' -and $script:IntelMockApi['install'] -match '932829') {
+                Melde 'ok' 'Download und Installation wurden beide an die DSA-Schnittstelle gegeben'
+            } else { Schlecht "DSA-Aufrufe fehlen: $($script:IntelMockApi | ConvertTo-Json -Compress)" }
+        } finally {
+            Remove-Item -LiteralPath $temp15 -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item Function:\Invoke-RestMethod -ErrorAction SilentlyContinue
+        }
+    }
 
 Write-Host ""
 if ($Fehler.Count -eq 0) {

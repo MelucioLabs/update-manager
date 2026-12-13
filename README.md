@@ -178,7 +178,7 @@ that applies from the first signed release are in
 |--------|------|-------|
 | **NVIDIA** | NVIDIA App (priority) or GeForce Experience | Auto-detected |
 | **AMD** | Radeon Software | Auto-detected |
-| **Intel** | Intel Driver & Support Assistant | Auto-detected |
+| **Intel** | Intel Driver & Support Assistant: scan results are read from the local DSA interface; installation only with the switch `hardwareVendors.intel.autoInstall` (default off, toggle in the window). If the interface does not answer, the manager falls back to launching the DSA tray. | Auto-detected |
 | **MSI** | MSI Center | Mainboard auto-detected |
 
 ---

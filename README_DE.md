@@ -180,7 +180,7 @@ ab dem ersten signierten Release gilt, stehen in
 |------------|------|----------|
 | **NVIDIA** | NVIDIA App (Priorität) oder GeForce Experience | Auto-erkannt |
 | **AMD** | Radeon Software | Auto-erkannt |
-| **Intel** | Intel Driver & Support Assistant | Auto-erkannt |
+| **Intel** | Intel Driver & Support Assistant: Scan wird über die lokale DSA-Schnittstelle gelesen; Installation nur mit Schalter `hardwareVendors.intel.autoInstall` (Vorgabe aus, Knopf im Fenster). Antwortet die Schnittstelle nicht, fällt der Manager auf das Starten des DSA-Trays zurück. | Auto-erkannt |
 | **MSI** | MSI Center | Mainboard auto-erkannt |
 
 ---

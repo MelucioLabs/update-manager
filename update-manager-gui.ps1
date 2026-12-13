@@ -585,6 +585,12 @@ $xamlText = @'
                   Content="__T_schalter_store__"/>
         <CheckBox x:Name="ChkTreiber" Style="{StaticResource Schalter}" Tag="&#xE950;" IsChecked="True"
                   Content="__T_schalter_treiber__"/>
+        <!-- Intel-Auto-Install (13.12.2026): eigener Schalter UNTER den
+             Hersteller-Werkzeugen, Vorgabe AUS. Der DSA-Dienst scannt immer,
+             dieser Schalter entscheidet nur, ob der naechtliche Lauf auch
+             INSTALLIERT — Treiber-Installation ist kein stiller Vorgang. -->
+        <CheckBox x:Name="ChkIntelAuto" Style="{StaticResource Schalter}" Tag="&#xE896;" Margin="36,0,0,0" IsChecked="False"
+                  Content="__T_schalter_intel_auto__"/>
         <TextBlock Text="__T_schalter_dauerhaft__" FontSize="12" Foreground="{StaticResource SchriftLei}"
                    TextWrapping="Wrap" Margin="0,4,0,0"/>
         <!-- Die nächtliche Uhrzeit gehört hierher und nicht ins alte
@@ -844,7 +850,7 @@ if (Test-Path -LiteralPath $iconDatei) {
 }
 
 $E = @{}
-foreach ($name in @('TxtHardware','TxtLetzterLauf','LinkMelucio','ChkWinget','ChkChoco','ChkWindows','ChkStore','ChkTreiber',
+foreach ($name in @('TxtHardware','TxtLetzterLauf','LinkMelucio','ChkWinget','ChkChoco','ChkWindows','ChkStore','ChkTreiber','ChkIntelAuto',
                     'LiveRahmen','TxtLive','Fortschritt','TxtStatus','TxtZeit','BtnZeit','TxtAufgabe',
                     'BtnProtokoll','BtnSchliessen','BtnPruefen','BtnStart',
                     'ZeileNeueFassung','TxtNeueFassung','LinkNeueFassung','TxtLinkSeite','LinkUpdateSeite',
@@ -868,6 +874,7 @@ $E.ChkChoco.IsChecked = $GuiKonfig.Quellen['chocolatey']
 $E.ChkWindows.IsChecked = $GuiKonfig.Quellen['windowsUpdate']
 $E.ChkStore.IsChecked = $GuiKonfig.Quellen['microsoftStore']
 $E.ChkTreiber.IsChecked = $GuiKonfig.Quellen['treiber']
+$E.ChkIntelAuto.IsChecked = [bool]$GuiKonfig.IntelAuto
 $E.ChkSelbstPruefen.IsChecked = $GuiKonfig.Pruefung
 # Fassungsangabe im Bereich Selbst-Update (Feldtest 26.11.2026, Punkt 5).
 $E.TxtSelbstVersion.Text = ($T['selbst_version_format'] -f $UpdaterVersion)
@@ -941,7 +948,7 @@ function Setze-Beschaeftigt {
     foreach ($n in @('BtnStart','BtnPruefen','BtnProtokoll','BtnSchliessen','BtnZeit',
                      'BtnFilterAlles','BtnFilterFehler','TxtZeit',
                      'KachelEinstellungen','KachelVerlauf',
-                     'ChkWinget','ChkChoco','ChkWindows','ChkStore','ChkTreiber',
+                     'ChkWinget','ChkChoco','ChkWindows','ChkStore','ChkTreiber','ChkIntelAuto',
                      'ChkSelbstPruefen','BtnSpracheDe','BtnSpracheEn',
                      'BtnNeueFassung','BtnFassungSpaeter')) {
         $E[$n].IsEnabled = -not $Ja
@@ -1439,6 +1446,10 @@ $E.KachelVerlauf.Add_Click({
 })
 foreach ($c in @($E.ChkWinget, $E.ChkChoco, $E.ChkWindows, $E.ChkStore, $E.ChkTreiber)) { $c.Add_Click({ Aktualisiere-Kacheln; Speichere-GuiEinstellungen }) }
 
+# Intel-Auto-Install ist keine Quelle, sondern ein Verhalten des naechtlichen
+# Laufs: kein Kachel-Zaehler, nur speichern.
+$E.ChkIntelAuto.Add_Click({ Speichere-GuiEinstellungen })
+
 # Davids Regler (25.11.2026): selbstUpdate.pruefen an/aus, gespeichert in der
 # Maschinen-Konfiguration. Klarheit statt Annahme: die Statuszeile steht im Kopf.
 $E.ChkSelbstPruefen.Add_Click({
@@ -1462,7 +1473,7 @@ function Speichere-GuiEinstellungen {
         microsoftStore = [bool]$E.ChkStore.IsChecked
         treiber        = [bool]$E.ChkTreiber.IsChecked
     }
-    return Schreibe-GuiKonfig -Ordner $SkriptOrdner -Sprache $code -Pruefung ([bool]$E.ChkSelbstPruefen.IsChecked) -Quellen $quellen
+    return Schreibe-GuiKonfig -Ordner $SkriptOrdner -Sprache $code -Pruefung ([bool]$E.ChkSelbstPruefen.IsChecked) -Quellen $quellen -IntelAuto ([bool]$E.ChkIntelAuto.IsChecked)
 }
 
 function Zeige-SelbstUpdateStatus {

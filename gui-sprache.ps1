@@ -116,6 +116,8 @@ $script:GuiTabelleDe = @{
     "schalter_windows"       = "Windows Update: System und Treiber"
     "schalter_store"         = "Microsoft Store: Apps im Hintergrund anstoßen"
     "schalter_treiber"       = "Hersteller-Werkzeuge: nur erkannte Hardware"
+    "schalter_intel_auto"    = "Intel-Treiber automatisch installieren (über Intel DSA)"
+
     "schalter_dauerhaft"     = "Diese Schalter bleiben gesetzt und gelten auch für den nächtlichen Lauf."
 
     # Selbst-Update-Karte
@@ -259,6 +261,7 @@ $script:GuiTabelleEn = @{
     "schalter_windows"       = "Windows Update: system and drivers"
     "schalter_store"         = "Microsoft Store: nudge apps in the background"
     "schalter_treiber"       = "Vendor tools: detected hardware only"
+    "schalter_intel_auto"    = "Install Intel drivers automatically (via Intel DSA)"
     "schalter_dauerhaft"     = "These toggles persist and also apply to the nightly run."
 
     # Self update card
@@ -341,6 +344,7 @@ function Lies-GuiKonfig {
     $r = [pscustomobject]@{
         Sprache = 'de'
         Pruefung = $true
+        IntelAuto = $false
         Quellen = @{ winget = $true; chocolatey = $true; windowsUpdate = $true
                      microsoftStore = $true; treiber = $true }
     }
@@ -382,6 +386,12 @@ function Lies-GuiKonfig {
                 }
             }
             if ($werte.Count -gt 0) { $r.Quellen['treiber'] = ($werte -contains $true) }
+            # Intel-Auto-Install (13.12.2026): eigener Schalter, Vorgabe AUS.
+            $v = $h.Value.PSObject.Properties['intel']
+            if ($v -and $v.Value) {
+                $w = $v.Value.PSObject.Properties['autoInstall']
+                if ($w -and $w.Value -is [bool]) { $r.IntelAuto = $w.Value }
+            }
         }
     }
     return $r
@@ -399,7 +409,8 @@ function Schreibe-GuiKonfig {
         [string]$Ordner,
         [string]$Sprache,
         [bool]$Pruefung,
-        $Quellen
+        $Quellen,
+        [object]$IntelAuto = $null
     )
     try {
         $pfad = Join-Path $Ordner 'update-config.local.json'
@@ -443,6 +454,15 @@ function Schreibe-GuiKonfig {
             foreach ($hersteller in 'nvidia', 'amd', 'intel', 'msi') {
                 Set-DauerhaftToggle -Abschnitt (Get-OderBaue-Abschnitt -Eltern $vendors -Name $hersteller) -Feld 'enabled' -Wert $treiber
             }
+        }
+
+        # Intel-Auto-Install: nur schreiben, wenn der Schalter im Fenster
+        # geprueft wurde (ohne Angabe bleibt der Wert stehen, wie bei den
+        # Quellen). Gehoert zu hardwareVendors.intel, nicht zu den Quellen:
+        # Er schaltet nicht OB geprueft wird, sondern OB nachts installiert wird.
+        if ($null -ne $IntelAuto) {
+            $vendors = Get-OderBaue-Abschnitt -Eltern $lokal -Name 'hardwareVendors'
+            Set-DauerhaftToggle -Abschnitt (Get-OderBaue-Abschnitt -Eltern $vendors -Name 'intel') -Feld 'autoInstall' -Wert ([bool]$IntelAuto)
         }
 
         [IO.File]::WriteAllText($pfad, ($lokal | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding $false))

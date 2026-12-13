@@ -94,13 +94,17 @@
     },
     "intel": {
       "enabled": true,
+      "autoInstall": false,
+      "restPort": 28385,
+      "downloadTimeoutSeconds": 1800,
+      "installTimeoutSeconds": 1800,
       "dsaPath": "C:\\Program Files (x86)\\Intel\\Driver and Support Assistant\\DSATray.exe",
       "alternativePaths": [
         "C:\\Program Files\\Intel\\Driver and Support Assistant\\DSATray.exe",
         "C:\\Program Files (x86)\\Intel\\Driver & Support Assistant\\DSATray.exe"
       ],
       "dsaDownloadUrl": "https://www.intel.com/content/www/us/en/support/detect.html",
-      "comment": "CPU-Treiber werden meist via Windows Update aktualisiert"
+      "comment": "autoInstall: Intel-Treiber nachts automatisch herunterladen und installieren, ueber die lokale Schnittstelle des DSA-Dienstes (derselbe Weg wie die DSA-Webseite). Vorgabe AUS; Schalter im Fenster. restPort: lokaler Port des DSA-Dienstes, wird per Ping verifiziert, Fallback ist das DSA-Dienstprotokoll. Die Zeitgrenzen gelten je fuer Download bzw. Installation INSGESAMT. dsaPath/alternativePaths sind der Rueckzug (Tray starten), wenn die Schnittstelle nicht antwortet. Eigene Werte gehoeren in update-config.local.json."
     },
     "msi": {
       "enabled": true,
