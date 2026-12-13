@@ -787,7 +787,7 @@ if (Test-Path $Gui) {
     # sichtbar, wie hoch auch gescrollt wird. Das ENDE des AEUSSEREN
     # ScrollViewer suchen: Das Fenster hat im Verlaufsfeld noch einen
     # eigenen, dessen erstes Ende waere der falsche Anker.
-    $svAnfang5f = $guiText5f.IndexOf('<ScrollViewer Grid.Row="0"')
+    $svAnfang5f = $guiText5f.IndexOf('<ScrollViewer Grid.Row="1"')
     $svEnde5f   = if ($svAnfang5f -ge 0) { $guiText5f.LastIndexOf('</ScrollViewer>') } else { -1 }
     $panel5f    = if ($svAnfang5f -ge 0) { $guiText5f.IndexOf('x:Name="PanelDetails"', $svAnfang5f) } else { -1 }
     $knopf5f    = if ($svAnfang5f -ge 0) { $guiText5f.IndexOf('x:Name="BtnStart"', $svAnfang5f) } else { -1 }
@@ -1699,9 +1699,9 @@ if (-not (Test-Path $SelbstUpdate)) {
         Pruefe ($null -eq (Lies-Pruefsumme 'kaputt' 'x.exe')) 'kaputte Liste liefert eine Summe'
 
         # Waehle-Fassung gegen gespeicherte Antworten.
-        function Antwort($tag, $draft, $pre, $setupUrl, $name) {
+        function Antwort($tag, $draft, $pre, $setupUrl, $name, $veroeffentlicht = '2026-12-01T12:00:00Z') {
             $json = @{
-                tag_name = $tag; draft = $draft; prerelease = $pre
+                tag_name = $tag; draft = $draft; prerelease = $pre; published_at = $veroeffentlicht
                 html_url = "https://github.com/MelucioLabs/update-manager/releases/tag/$tag"
                 assets = @(
                     @{ name = $name; browser_download_url = $setupUrl },
@@ -1713,6 +1713,9 @@ if (-not (Test-Path $SelbstUpdate)) {
         $n = 'update-manager-setup.exe'
         $a1 = Waehle-Fassung (Antwort 'v3.3.0' $false $false $gut $n)
         Pruefe ($a1 -and $a1.SetupName -eq $n -and $a1.Version -eq [version]'3.3.0') 'gueltige Antwort wird nicht erkannt'
+        $sollDatum = [datetime]::Parse('2026-12-01T12:00:00Z', [Globalization.CultureInfo]::InvariantCulture,
+                                      [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+        Pruefe ($a1 -and $a1.Datum -eq $sollDatum) 'Release-Datum (published_at) kommt nicht mit in die Fassung'
         Pruefe ($null -eq (Waehle-Fassung (Antwort 'v3.3.0' $true $false $gut $n))) 'Entwurf wird angeboten'
         Pruefe ($null -eq (Waehle-Fassung (Antwort 'v3.3.0' $false $true $gut $n))) 'Vorabfassung wird angeboten'
         Pruefe ($null -eq (Waehle-Fassung (Antwort 'v3.3.0' $false $false 'https://evil.example/a.exe' $n))) 'fremde Adresse wird angeboten'
@@ -1726,12 +1729,14 @@ if (-not (Test-Path $SelbstUpdate)) {
         Pruefe ($null -eq (Lies-GemerkteFassung $kaputt)) 'unvollstaendige gemerkte Fassung wirft oder wird geglaubt'
         Pruefe ($null -eq (Lies-GemerkteFassung ([pscustomobject]@{ fassung = [pscustomobject]@{ tag = 'v9.9.9' } }))) 'gemerkte Fassung ohne Felder wird geglaubt'
 
-        # Zustand: hoechstens einmal am Tag, gemerkte Fassung wird neu geprueft.
+        # Zustand: Abfrage-Drossel gegen Haemmern (Leiti-Auftrag 13.12.2026),
+        # gemerkte Fassung wird neu geprueft.
         $jetzt = [datetime]::UtcNow
-        Pruefe (-not (Test-HeuteSchonGefragt $null $jetzt)) 'ohne Zustand gilt als nicht gefragt'
-        Pruefe (Test-HeuteSchonGefragt ([pscustomobject]@{ geprueft = $jetzt.AddHours(-3).ToString('o') }) $jetzt) 'vor 3 Stunden gefragt wird nicht erkannt'
-        Pruefe (-not (Test-HeuteSchonGefragt ([pscustomobject]@{ geprueft = $jetzt.AddHours(-25).ToString('o') }) $jetzt)) 'vor 25 Stunden gefragt zaehlt noch als heute'
-        Pruefe (-not (Test-HeuteSchonGefragt ([pscustomobject]@{ geprueft = $jetzt.AddHours(5).ToString('o') }) $jetzt)) 'Zeitpunkt in der Zukunft wird geglaubt'
+        Pruefe (-not (Test-SelbstUpdateDrossel $null)) 'ohne Zustand gilt als gedrosselt'
+        Pruefe (Test-SelbstUpdateDrossel ([pscustomobject]@{ geprueft = $jetzt.AddMinutes(-3).ToString('o') }) -Jetzt $jetzt) 'vor 3 Minuten gefragt wird nicht als gedrosselt erkannt'
+        Pruefe (-not (Test-SelbstUpdateDrossel ([pscustomobject]@{ geprueft = $jetzt.AddMinutes(-7).ToString('o') }) -Jetzt $jetzt)) 'vor 7 Minuten gefragt bleibt gedrosselt'
+        Pruefe (Test-SelbstUpdateDrossel ([pscustomobject]@{ geprueft = $jetzt.AddMinutes(-25).ToString('o') }) -Minuten 30 -Jetzt $jetzt) 'eigener Mindestabstand (30 Minuten) wird ignoriert'
+        Pruefe (-not (Test-SelbstUpdateDrossel ([pscustomobject]@{ geprueft = $jetzt.AddHours(5).ToString('o') }) -Jetzt $jetzt)) 'Zeitpunkt in der Zukunft wird geglaubt'
         $tmp = Join-Path ([IO.Path]::GetTempPath()) ("um-probe-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $tmp | Out-Null
         try {
@@ -1739,6 +1744,14 @@ if (-not (Test-Path $SelbstUpdate)) {
             Schreibe-SelbstUpdateZustand $zp $a1 ''
             $g = Lies-GemerkteFassung (Lies-SelbstUpdateZustand $zp)
             Pruefe ($g -and $g.Tag -eq 'v3.3.0' -and $g.SetupUrl -eq $gut) 'gemerkte Fassung kommt nicht heil zurueck'
+            Pruefe ($g -and $g.Datum -eq $sollDatum) 'gemerktes Release-Datum kommt nicht heil zurueck'
+            # Toast-Marker (einmaliger Start-Hinweis): ein normaler
+            # Schreibvorgang ohne Gemeldet-Angabe vergisst ihn nicht.
+            Schreibe-SelbstUpdateZustand $zp $a1 '' 'v3.3.0'
+            Schreibe-SelbstUpdateZustand $zp $null ''
+            Pruefe ("$((Lies-SelbstUpdateZustand $zp).gemeldet)" -eq 'v3.3.0') 'Toast-Marker geht beim normalen Schreiben verloren'
+            Schreibe-SelbstUpdateZustand $zp $null '' 'v9.9.9'
+            Pruefe ("$((Lies-SelbstUpdateZustand $zp).gemeldet)" -eq 'v9.9.9') 'Toast-Marker laesst sich nicht neu setzen'
             $text = Get-Content $zp -Raw
             Set-Content -LiteralPath $zp -Value ($text -replace 'github\.com/MelucioLabs', 'evil.example/MelucioLabs') -Encoding UTF8
             Pruefe ($null -eq (Lies-GemerkteFassung (Lies-SelbstUpdateZustand $zp))) 'veraenderte gemerkte Adresse wird geglaubt'
@@ -1775,7 +1788,7 @@ if (-not (Test-Path $SelbstUpdate)) {
         , $r
     }
     $liste = @($ergebnisse | ForEach-Object { $_ })
-    if ($liste.Count -eq 0) { Melde 'ok' "Selbst-Update: Versionsvergleich, Adresspruefung, Antwortauswahl, Tagesgrenze, Schalter (Vorgabe AUS) und Setup-Pruefung bestehen" }
+    if ($liste.Count -eq 0) { Melde 'ok' "Selbst-Update: Versionsvergleich, Adresspruefung, Antwortauswahl (mit Release-Datum), Abfrage-Drossel, Toast-Marker, Schalter (Vorgabe AUS) und Setup-Pruefung bestehen" }
     else { foreach ($l in $liste) { Schlecht "Selbst-Update: $l" } }
 
     # Die Vorgabe im Repo: Installieren AUS, solange nicht signiert.
@@ -2137,14 +2150,15 @@ if (Test-Path $Sprach) {
     $soll14 = @(
         @{ Pruefen = $true;  Zeitpunkt = $zeitpunkt14; Neu = $false; Schluessel = 'self_zeile_aktuell_format' }
         @{ Pruefen = $true;  Zeitpunkt = '';            Neu = $false; Schluessel = 'self_zeile_erreicht_nicht' }
-        @{ Pruefen = $false; Zeitpunkt = $zeitpunkt14; Neu = $false; Schluessel = 'self_zeile_aus' }
+        @{ Pruefen = $false; Zeitpunkt = $zeitpunkt14; Neu = $false; Schluessel = 'self_zeile_aus_stand_format' }
+        @{ Pruefen = $false; Zeitpunkt = '';            Neu = $false; Schluessel = 'self_zeile_aus' }
     )
     foreach ($fall14 in $soll14) {
         foreach ($code14 in 'de', 'en') {
             $text14 = Text-SelbstUpdateHinweis -PruefenAn $fall14.Pruefen -Zeitpunkt $fall14.Zeitpunkt -NeueFassung:$fall14.Neu -Version '3.2.0' -Sprache $code14
             $erwartet14 = (Get-GuiSprachText $fall14.Schluessel $code14)
             $gefalloren = $false
-            if ($fall14.Schluessel -eq 'self_zeile_aktuell_format') {
+            if ($fall14.Schluessel -eq 'self_zeile_aktuell_format' -or $fall14.Schluessel -eq 'self_zeile_aus_stand_format') {
                 $erwartet14 = $erwartet14 -f $fall14.Zeitpunkt, '3.2.0'
             }
             if ("$text14" -ne "$erwartet14" -or -not $text14) { $gefalloren = $true }
@@ -2349,6 +2363,226 @@ Starte-AutoPruefung
             } finally {
                 Remove-Item -LiteralPath $temp14e -Recurse -Force -ErrorAction SilentlyContinue
             }
+        }
+    }
+}
+
+# ── 14d. Selbst-Update beim Oeffnen: Abgleich, Drossel, Banner-Zustaende ─────
+# Leiti-Auftrag 13.12.2026: Der Abgleich laeuft beim OEFFNEN sofort (nicht
+# erst nach 24 Stunden), aber gedrosselt (hoechstens eine Abfrage je 5
+# Minuten, Zustand in ProgramData); die Karte zeigt bis dahin den gemerkten
+# Stand. Eine neue Fassung steht als BANNER oben im Fenster mit Datum und
+# Installations-Knopf, dazu EIN Toast je Fassung. Drei Sorten Pruefung:
+#   (a) die Entscheidung in Pruefe-Neue-Fassung gegen Attrappen und
+#       Temp-Dateien (der echte Netz-Aufruf ist eine Attrappe: kein Netz),
+#   (b) die Banner-Zustaende (neu / aktuell / aus) mit den echten Anzeige-
+#       Funktionen gegen Attrappen der Fenster-Elemente,
+#   (c) die Verdrahtung im Quelltext.
+if (Test-Path $Gui) {
+    $guiText14d = Get-Content $Gui -Raw
+    # Das Modul selbst-update.ps1 ist rein (nur Definitionen, kein Netz beim
+    # Laden): es darf hier direkt geladen werden, die Anzeige-Funktionen des
+    # Fensters arbeiten damit gegen Temp-Dateien.
+    if (-not (Test-Path $SelbstUpdate)) { Schlecht 'selbst-update.ps1 fehlt fuer die Oeffnungs-Pruefung (Sektion 14d)' }
+    else { . $SelbstUpdate }
+
+    # (c) Verdrahtung: Oeffnung ruft den Abgleich, der Schalter in den
+    #     Einstellungen erzwingt ihn trotz Drossel, Banner und Toast sind
+    #     echte Elemente des Fensters, und die Drossel ist eine benannte
+    #     Konstante im Modul (nicht eine Zahl im Nirgendwo).
+    $verdrahtet14d = @()
+    if ($guiText14d -notmatch 'Pruefe-Neue-Fassung; Starte-AutoPruefung') {
+        $verdrahtet14d += 'die Oeffnung ruft den Selbst-Update-Abgleich nicht auf'
+    }
+    if ($guiText14d -notmatch 'Pruefe-Neue-Fassung -Erzwungen') {
+        $verdrahtet14d += 'der Schalter im Einstellungen-Bereich erzwingt den Abgleich nicht'
+    }
+    if ($guiText14d -notmatch 'Test-SelbstUpdateDrossel \$zustand') {
+        $verdrahtet14d += 'die Abfrage-Drossel fehlt im Oeffnungs-Abgleich'
+    }
+    if ($guiText14d -match 'Test-HeuteSchonGefragt') {
+        $verdrahtet14d += 'die alte 24-h-Grenze ist noch im Fenster verdrahtet'
+    }
+    foreach ($element14d in @('BannerNeueFassung', 'ToastNeueFassung', 'TxtToastNeueFassung')) {
+        if ($guiText14d -notmatch ('x:Name="' + $element14d + '"') -or
+            $guiText14d -notmatch ("'$element14d'")) {
+            $verdrahtet14d += "Element $element14d fehlt im XAML oder in der Element-Liste"
+        }
+    }
+    $modulText14d = if (Test-Path $SelbstUpdate) { Get-Content $SelbstUpdate -Raw } else { '' }
+    if ($modulText14d -notmatch '\$script:SU_MindestAbstandMinuten = 5') {
+        $verdrahtet14d += 'die Drossel steht nicht als benannte Konstante (SU_MindestAbstandMinuten = 5) im Modul'
+    }
+    if ($verdrahtet14d) { foreach ($v14d in $verdrahtet14d) { Schlecht "Selbst-Update-Oeffnung: $v14d" } }
+    else { Melde 'ok' 'Selbst-Update-Oeffnung: Oeffnung, erzwungener Schalter-Klick, Drossel-Konstante, Banner und Toast verdrahtet' }
+
+    # (a) Entscheidung: Pruefe-Neue-Fassung mit Attrappen fuer Anzeige und
+    #     Abfrage. Gezaehlt wird, welcher Weg genommen wurde - NICHT ins Netz.
+    $fnPruefe14d = Hole-Funktion $Gui @('Pruefe-Neue-Fassung')
+    if (-not $fnPruefe14d) {
+        Schlecht 'Pruefe-Neue-Fassung fehlt im Fenster'
+    } else {
+        $temp14f = Join-Path ([IO.Path]::GetTempPath()) ("um-su-{0}" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $temp14f -Force | Out-Null
+        try {
+            $stand14f = Join-Path $temp14f 'selbst-update.json'
+            $fass14f = [pscustomobject]@{
+                Tag = 'v3.3.17'; Version = [version]'3.3.17'
+                Datum = [datetime]::Parse('2026-12-01T12:00:00Z', [Globalization.CultureInfo]::InvariantCulture,
+                                          [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+                Notizen = 'https://github.com/MelucioLabs/update-manager/releases/tag/v3.3.17'
+                SetupName = 'update-manager-setup.exe'
+                SetupUrl = 'https://github.com/MelucioLabs/update-manager/releases/download/v3.3.17/update-manager-setup.exe'
+                SummenUrl = 'https://github.com/MelucioLabs/update-manager/releases/download/v3.3.17/SHA256SUMS.txt'
+            }
+            # Faelle: Schalter, Alter des Stempels, gemerkte neue Fassung,
+            # erzwungener Klick - und was passieren SOLL.
+            $faelle14f = @(
+                @{ Name = 'Schalter aus';                       Aus = $true;  Frisch = $true;  Gemerkt = $false; Erzwingen = $false; Soll = 'status0' }
+                @{ Name = 'gedrosselt, kein Stand';             Aus = $false; Frisch = $true;  Gemerkt = $false; Erzwingen = $false; Soll = 'status0' }
+                @{ Name = 'gedrosselt, Schalter-Klick';         Aus = $false; Frisch = $true;  Gemerkt = $false; Erzwingen = $true;  Soll = 'status1' }
+                @{ Name = 'Stempel vor 7 Minuten';              Aus = $false; Frisch = $false; Gemerkt = $false; Erzwingen = $false; Soll = 'status1' }
+                @{ Name = 'gedrosselt, gemerkte neue Fassung';  Aus = $false; Frisch = $true;  Gemerkt = $true;  Erzwingen = $false; Soll = 'neu0' }
+            )
+            $entschieden14f = @()
+            foreach ($f14f in $faelle14f) {
+                if ($f14f.Aus) {
+                    Set-Content -LiteralPath (Join-Path $temp14f 'update-config.local.json') -Value '{"selbstUpdate":{"pruefen":false}}' -Encoding UTF8
+                } else {
+                    Remove-Item -LiteralPath (Join-Path $temp14f 'update-config.local.json') -Force -ErrorAction SilentlyContinue
+                }
+                Remove-Item -LiteralPath $stand14f -Force -ErrorAction SilentlyContinue
+                $merker14f = if ($f14f.Gemerkt) { $fass14f } else { $null }
+                $stempel14f = if ($f14f.Frisch) { [datetime]::UtcNow.ToString('o') } else { [datetime]::UtcNow.AddMinutes(-7).ToString('o') }
+                Schreibe-SelbstUpdateZustand $stand14f $merker14f '' $null $stempel14f
+                $global:su14Status = 0; $global:su14Neu = 0; $global:su14Abfrage = 0
+                $blockPruefe14f = [scriptblock]::Create(@'
+Set-StrictMode -Version Latest
+function Zeige-SelbstUpdateStatus { $global:su14Status += 1 }
+function Zeige-NeueFassung { $global:su14Neu += 1 }
+function Starte-FassungsAbfrage { $global:su14Abfrage += 1 }
+'@ + "`n" + $fnPruefe14d + @'
+
+$SelbstUpdateGeladen = $true
+$SkriptOrdner = $args[0]
+$SelbstUpdateZustand = $args[1]
+$UpdaterVersion = '3.3.16'
+if ($args[2]) { Pruefe-Neue-Fassung -Erzwungen } else { Pruefe-Neue-Fassung }
+'@)
+                & $blockPruefe14f $temp14f $stand14f $f14f.Erzwingen
+                # Erwartung: status/neu zaehlt die Sofort-Anzeige, die letzte
+                # Ziffer dahinter die Abfrage (0 = gedrosselt, 1 = lief).
+                $ist14f = $(if ($global:su14Neu) { 'neu' } else { 'status' }) + "$($global:su14Abfrage)"
+                if ($ist14f -ne $f14f.Soll) {
+                    $entschieden14f += "$($f14f.Name): status=$($global:su14Status) neu=$($global:su14Neu) abfrage=$($global:su14Abfrage) statt Soll $($f14f.Soll)"
+                }
+            }
+            if ($entschieden14f) { foreach ($e14f in $entschieden14f) { Schlecht "Oeffnungs-Abgleich greift falsch: $e14f" } }
+            else { Melde 'ok' 'Oeffnungs-Abgleich: aus zeigt den Stand, Drossel schweigt, Klick erzwingt, alt/gemerkte Fassung zeigt sofort' }
+        } finally {
+            Remove-Item -LiteralPath $temp14f -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # (b) Banner-Zustaende mit den echten Anzeige-Funktionen gegen Attrappen
+    #     der Fenster-Elemente. DispatcherTimer braucht WPF-Basis (WindowsBase).
+    $fnZeige14d = Hole-Funktion $Gui @('Zeige-NeueFassung', 'Zeige-FassungMeldung', 'Format-FassungDatum')
+    $fnStatus14d = Hole-Funktion $Gui @('Zeige-SelbstUpdateStatus')
+    if (-not $fnZeige14d -or -not $fnStatus14d) {
+        Schlecht 'Zeige-NeueFassung oder Zeige-SelbstUpdateStatus fehlt im Fenster'
+    } else {
+        Add-Type -AssemblyName WindowsBase
+        $temp14g = Join-Path ([IO.Path]::GetTempPath()) ("um-su-anz-{0}" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $temp14g -Force | Out-Null
+        try {
+            $stand14g = Join-Path $temp14g 'selbst-update.json'
+            $fass14g = [pscustomobject]@{
+                Tag = 'v3.3.17'; Version = [version]'3.3.17'
+                Datum = [datetime]::Parse('2026-12-01T12:00:00Z', [Globalization.CultureInfo]::InvariantCulture,
+                                          [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+                Notizen = 'https://github.com/MelucioLabs/update-manager/releases/tag/v3.3.17'
+                SetupName = 'update-manager-setup.exe'
+                SetupUrl = 'https://github.com/MelucioLabs/update-manager/releases/download/v3.3.17/update-manager-setup.exe'
+                SummenUrl = 'https://github.com/MelucioLabs/update-manager/releases/download/v3.3.17/SHA256SUMS.txt'
+            }
+            $schalter14g = [pscustomobject]@{ Pruefen = $true; Installieren = $false }
+            $blockZeige14d = [scriptblock]::Create(@'
+Set-StrictMode -Version Latest
+function Neu-Element { param($x = @{}) [pscustomobject](@{ Text = ''; Visibility = 'Collapsed'; NavigateUri = $null } + $x) }
+$E = @{
+    TxtNeueFassung      = Neu-Element
+    LinkNeueFassung     = Neu-Element
+    BtnNeueFassung      = Neu-Element
+    TxtLinkSeite        = Neu-Element
+    BannerNeueFassung   = Neu-Element
+    TxtSelbstUpdate     = Neu-Element
+    ToastNeueFassung    = Neu-Element
+    TxtToastNeueFassung = Neu-Element
+}
+$script:NeueFassung = $null
+$script:ToastTakt = $null
+$Sprache = 'de'
+$UpdaterVersion = '3.3.16'
+$T = Get-GuiSprachTabelle -Code 'de'
+$SelbstUpdateZustand = $args[0]
+'@ + "`n" + $fnZeige14d + "`n" + $fnStatus14d + @'
+
+# neu: Banner mit Fassung und Datum, Toast einmal, Knopf ohne installieren
+Zeige-NeueFassung $args[1] $args[2]
+$ergebnis = @()
+$ergebnis += 'banner=' + $E.BannerNeueFassung.Visibility
+$ergebnis += 'text=' + $E.TxtNeueFassung.Text
+$ergebnis += 'toast=' + $E.ToastNeueFassung.Visibility
+$ergebnis += 'toastText=' + $E.TxtToastNeueFassung.Text
+$ergebnis += 'knopf=' + $E.BtnNeueFassung.Visibility
+$ergebnis += 'seite=' + $E.TxtLinkSeite.Visibility
+# zweiter Aufruf: Toast NICHT noch einmal (gemeldet steht im Zustand)
+$E.ToastNeueFassung.Visibility = 'Collapsed'
+Zeige-NeueFassung $args[1] $args[2]
+$ergebnis += 'toastNochmal=' + $E.ToastNeueFassung.Visibility
+# "Spaeter" fuer diese Fassung: Banner bleibt weg
+Schreibe-SelbstUpdateZustand $args[0] $args[1] 'v3.3.17'
+$E.BannerNeueFassung.Visibility = 'Collapsed'
+Zeige-NeueFassung $args[1] $args[2]
+$ergebnis += 'spaeter=' + $E.BannerNeueFassung.Visibility
+# aktuell: Statuszeile sagt ist aktuell, Banner bleibt zu (der Banner
+# zaehlt als neue Fassung, die Statuszeile tritt zurueck - hier steht
+# keine mehr, deshalb vorher den Merker loeschen wie ohne Banner)
+$script:NeueFassung = $null
+Schreibe-SelbstUpdateZustand $args[0] $null ''
+Zeige-SelbstUpdateStatus -Schalter $args[2] -Zustand (Lies-SelbstUpdateZustand $args[0])
+$ergebnis += 'aktuell=' + $E.TxtSelbstUpdate.Text
+$ergebnis += 'aktuellSichtbar=' + $E.TxtSelbstUpdate.Visibility
+# aus: Karte zeigt den letzten Stand weiter (Leiti-Auftrag, Punkt 3)
+Zeige-SelbstUpdateStatus -Schalter ([pscustomobject]@{ Pruefen = $false; Installieren = $false }) -Zustand (Lies-SelbstUpdateZustand $args[0])
+$ergebnis += 'aus=' + $E.TxtSelbstUpdate.Text
+# ganz ohne Stand: nur der Ausschalt-Hinweis
+Zeige-SelbstUpdateStatus -Schalter ([pscustomobject]@{ Pruefen = $false; Installieren = $false }) -Zustand $null
+$ergebnis += 'ausOhneStand=' + $E.TxtSelbstUpdate.Text
+if ($script:ToastTakt) { $script:ToastTakt.Stop() }
+$ergebnis
+'@)
+            # Zustand frisch anlegen, damit der Stand-Zeitpunkt lesbar ist.
+            Schreibe-SelbstUpdateZustand $stand14g $fass14g
+            $werte14g = @{}
+            foreach ($z14g in (& $blockZeige14d $stand14g $fass14g $schalter14g)) {
+                $p14g = "$z14g" -split '=', 2
+                if ($p14g.Count -eq 2) { $werte14g[$p14g[0]] = $p14g[1] }
+            }
+            $anzFalsch = @()
+            if ($werte14g['banner'] -ne 'Visible') { $anzFalsch += "banner=$($werte14g['banner'])" }
+            if ($werte14g['text'] -notmatch '3\.3\.17' -or $werte14g['text'] -notmatch '01\.12\.2026') { $anzFalsch += "text='$($werte14g['text'])'" }
+            if ($werte14g['toast'] -ne 'Visible' -or $werte14g['toastText'] -notmatch '3\.3\.17') { $anzFalsch += "toast=$($werte14g['toast'])/$($werte14g['toastText'])" }
+            if ($werte14g['toastNochmal'] -ne 'Collapsed') { $anzFalsch += "toastNochmal=$($werte14g['toastNochmal'])" }
+            if ($werte14g['knopf'] -ne 'Collapsed' -or $werte14g['seite'] -ne 'Visible') { $anzFalsch += "knopf/seite=$($werte14g['knopf'])/$($werte14g['seite'])" }
+            if ($werte14g['spaeter'] -ne 'Collapsed') { $anzFalsch += "spaeter=$($werte14g['spaeter'])" }
+            if ($werte14g['aktuell'] -notmatch 'ist aktuell' -or $werte14g['aktuellSichtbar'] -ne 'Visible') { $anzFalsch += "aktuell='$($werte14g['aktuell'])'/$($werte14g['aktuellSichtbar'])" }
+            if ($werte14g['aus'] -notmatch 'ausgeschaltet' -or $werte14g['aus'] -notmatch 'ist aktuell') { $anzFalsch += "aus='$($werte14g['aus'])'" }
+            if ($werte14g['ausOhneStand'] -notmatch 'ausgeschaltet' -or $werte14g['ausOhneStand'] -match 'ist aktuell') { $anzFalsch += "ausOhneStand='$($werte14g['ausOhneStand'])'" }
+            if ($anzFalsch) { foreach ($a14g in $anzFalsch) { Schlecht "Banner-Zustand falsch: $a14g" } }
+            else { Melde 'ok' 'Banner-Zustaende: neu (Banner mit Datum, Toast einmal), Spaeter, aktuell, aus (mit und ohne Stand)' }
+        } finally {
+            Remove-Item -LiteralPath $temp14g -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }

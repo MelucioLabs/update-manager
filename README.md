@@ -77,7 +77,7 @@ of this folder, the source of truth stays in the MelucioLabs monorepo.
 release workflow are live since 2026-09-28; the guide sits at
 `meluciolabs.de/update`. **Signed setups are not available yet**; code
 signing through the SignPath Foundation is planned. Until then Windows
-SmartScreen will warn about an unknown publisher. The window checks GitHub at most once a day and shows a notice; the
+SmartScreen will warn about an unknown publisher. The window checks GitHub on opening (throttled: at most one call every 5 minutes) and shows a new version as a banner at the top of the window; the
 "install new version" button is built but OFF by default until the setup is
 signed (`SELBST-UPDATE.md`). Linux and macOS have their own
 script in `linux/` (see `linux/LIESMICH.md`).

@@ -12,8 +12,9 @@
 
     DREI STUFEN, jede fuer sich abschaltbar (update-config.json, eigene Werte
     in update-config.local.json, Abschnitt "selbstUpdate"):
-      pruefen        Das Fenster fragt hoechstens einmal am Tag bei GitHub
-                     nach der neuesten Fassung und zeigt einen Hinweis.
+      pruefen        Das Fenster fragt beim OEFFNEN bei GitHub nach der
+                     neuesten Fassung, gedrosselt (SU_MindestAbstandMinuten,
+                     Zustand in ProgramData) und zeigt einen Hinweis.
                      Vorgabe: an. Es wird nichts geladen.
       installieren   Der Knopf "Neue Version installieren". Vorgabe: AUS,
                      solange das Setup nicht signiert ist (SELBST-UPDATE.md,
@@ -37,6 +38,10 @@ $script:SU_SetupName        = 'update-manager-setup.exe'
 $script:SU_SummenName       = 'SHA256SUMS.txt'
 $script:SU_SignaturAussteller = ''
 $script:SU_MaxSetupBytes    = 200MB
+# Hammer guard (Leiti-Auftrag 13.12.2026): a start ALWAYS looks, but never
+# more often than this. GitHub allows 60 unauthenticated calls per hour, so
+# five minutes keep a nervous window far below that.
+$script:SU_MindestAbstandMinuten = 5
 
 function ConvertTo-FassungVersion {
     # "v3.10.0", "3.3.0-rc1" -> [version]; alles andere -> $null.
@@ -79,6 +84,16 @@ function Lies-Pruefsumme {
     return $null
 }
 
+function ConvertTo-FassungDatum {
+    # published_at ("2026-12-11T15:19:11Z") -> local [datetime] or $null.
+    param([string]$Wert)
+    if ([string]::IsNullOrWhiteSpace($Wert)) { return $null }
+    try {
+        return [datetime]::Parse($Wert.Trim(), [Globalization.CultureInfo]::InvariantCulture,
+                                 [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+    } catch { return $null }
+}
+
 function Test-FassungStimmig {
     # Name und beide Adressen gehoeren zu GENAU diesem Tag: Wer eine hohe
     # Versionsnummer mit den Dateien eines alten Releases mischt, bekaeme sonst
@@ -108,7 +123,7 @@ function Waehle-Fassung {
     param($Release)
     if ($null -eq $Release) { return $null }
     $p = $Release.PSObject.Properties
-    foreach ($n in 'tag_name', 'html_url', 'assets', 'draft', 'prerelease') { if (-not $p[$n]) { return $null } }
+    foreach ($n in 'tag_name', 'html_url', 'assets', 'draft', 'prerelease', 'published_at') { if (-not $p[$n]) { return $null } }
     if ($Release.draft -or $Release.prerelease) { return $null }
     $version = ConvertTo-FassungVersion $Release.tag_name
     if ($null -eq $version) { return $null }
@@ -126,6 +141,7 @@ function Waehle-Fassung {
     $f = [pscustomobject]@{
         Tag       = $tag
         Version   = $version
+        Datum     = (ConvertTo-FassungDatum "$($Release.published_at)")
         Notizen   = "$($Release.html_url)"
         SetupName = $setupName
         SetupUrl  = "$($setup.browser_download_url)"
@@ -167,20 +183,34 @@ function Lies-SelbstUpdateZustand {
 }
 
 function Schreibe-SelbstUpdateZustand {
-    # $Fassung: Ergebnis von Waehle-Fassung oder $null (nichts Neues / nicht erreichbar).
-    param([string]$Pfad, $Fassung, [string]$Ausgeblendet = '')
+    <#
+        $Fassung: Ergebnis von Waehle-Fassung oder $null (nichts Neues / nicht
+        erreichbar). $Gemeldet: welcher Tag den einmaligen Start-Hinweis
+        (Toast) schon hatte; $null laesst die gemerkte Angabe stehen, ein Text
+        (auch '') setzt sie neu - so ueberlebt der Zaehler jede normale
+        Rueckschreibung. $Geprueft: Abfragestempel; leer heisst jetzt.
+    #>
+    param([string]$Pfad, $Fassung, [string]$Ausgeblendet = '', $Gemeldet = $null, [string]$Geprueft = '')
     try {
         $ordner = Split-Path -Parent $Pfad
         if (-not (Test-Path -LiteralPath $ordner)) { New-Item -ItemType Directory -Path $ordner -Force | Out-Null }
+        if ($null -ne $Gemeldet) { $bisherGemeldet = "$Gemeldet" }
+        else {
+            $bisherGemeldet = ''
+            $alt = Lies-SelbstUpdateZustand $Pfad
+            if ($alt -and $alt.PSObject.Properties['gemeldet']) { $bisherGemeldet = "$($alt.gemeldet)" }
+        }
         $f = $null
         if ($Fassung) {
             $f = [ordered]@{ tag = "$($Fassung.Tag)"; notizen = "$($Fassung.Notizen)"; setupName = "$($Fassung.SetupName)"
-                             setupUrl = "$($Fassung.SetupUrl)"; summenUrl = "$($Fassung.SummenUrl)" }
+                             setupUrl = "$($Fassung.SetupUrl)"; summenUrl = "$($Fassung.SummenUrl)"
+                             datum = if ($Fassung.Datum) { $Fassung.Datum.ToUniversalTime().ToString('o') } else { $null } }
         }
         [ordered]@{
-            geprueft     = [datetime]::UtcNow.ToString('o')
+            geprueft     = if ($Geprueft) { $Geprueft } else { [datetime]::UtcNow.ToString('o') }
             fassung      = $f
             ausgeblendet = $Ausgeblendet
+            gemeldet     = $bisherGemeldet
         } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $Pfad -Encoding UTF8
     } catch { }
 }
@@ -196,8 +226,12 @@ function Lies-GemerkteFassung {
         if (-not $p -or $null -eq $p.Value) { return $null }
         $q = $p.Value.PSObject.Properties
         foreach ($n in 'tag', 'notizen', 'setupName', 'setupUrl', 'summenUrl') { if (-not $q[$n]) { return $null } }
+        $datum = $null
+        if ($q['datum'] -and -not [string]::IsNullOrWhiteSpace("$($q['datum'].Value)")) {
+            $datum = ConvertTo-FassungDatum "$($q['datum'].Value)"
+        }
         $f = [pscustomobject]@{
-            Tag = "$($q['tag'].Value)"; Version = (ConvertTo-FassungVersion "$($q['tag'].Value)"); Notizen = "$($q['notizen'].Value)"
+            Tag = "$($q['tag'].Value)"; Version = (ConvertTo-FassungVersion "$($q['tag'].Value)"); Datum = $datum; Notizen = "$($q['notizen'].Value)"
             SetupName = "$($q['setupName'].Value)"; SetupUrl = "$($q['setupUrl'].Value)"; SummenUrl = "$($q['summenUrl'].Value)"
         }
         if ($null -eq $f.Version) { return $null }
@@ -207,9 +241,13 @@ function Lies-GemerkteFassung {
     } catch { return $null }
 }
 
-function Test-HeuteSchonGefragt {
-    # Hoechstens einmal am Tag: weniger als 24 Stunden seit der letzten Abfrage.
-    param($Zustand, [datetime]$Jetzt = [datetime]::UtcNow)
+function Test-SelbstUpdateDrossel {
+    <#
+        Gegen Haemmern (Leiti-Auftrag 13.12.2026): true, wenn die letzte
+        Abfrage weniger als $Minuten her ist. Der Oeffnungs-Abgleich fragt
+        bei jedem Start, aber nie oefter als SU_MindestAbstandMinuten.
+    #>
+    param($Zustand, [int]$Minuten = $script:SU_MindestAbstandMinuten, [datetime]$Jetzt = [datetime]::UtcNow)
     if ($null -eq $Zustand) { return $false }
     $p = $Zustand.PSObject.Properties['geprueft']
     if (-not $p -or [string]::IsNullOrWhiteSpace("$($p.Value)")) { return $false }
@@ -218,7 +256,7 @@ function Test-HeuteSchonGefragt {
                                   [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
     } catch { return $false }
     if ($wann -gt $Jetzt) { return $false }          # Uhr verstellt: lieber neu fragen
-    return (($Jetzt - $wann) -lt [TimeSpan]::FromHours(24))
+    return (($Jetzt - $wann) -lt [TimeSpan]::FromMinutes($Minuten))
 }
 
 function Frage-NeuesteFassung {

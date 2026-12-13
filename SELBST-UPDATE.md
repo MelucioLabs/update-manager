@@ -1,6 +1,6 @@
 # Selbst-Update
 
-Stand 08.10.2026. **Gebaut, Installieren standardmäßig AUS.** Der Code steht in
+Stand 13.12.2026. **Gebaut, Installieren standardmäßig AUS.** Der Code steht in
 `selbst-update.ps1` (nur Funktionen) und im Kopf des Fensters
 (`update-manager-gui.ps1`, Abschnitt „Neue Fassung“). Geprüft wird er von
 `probe.ps1` (Abschnitt 11) gegen gespeicherte Antworten und eine Attrappe, nicht
@@ -11,7 +11,7 @@ Schalter in `update-config.json` (eigene Werte in `update-config.local.json`):
 
 | Schalter | Vorgabe | Wirkung |
 | --- | --- | --- |
-| `selbstUpdate.pruefen` | `true` | höchstens einmal am Tag bei GitHub fragen, Zeile „Version X ist verfügbar“ mit Link auf die Notizen und auf `meluciolabs.de/update`; lädt nichts |
+| `selbstUpdate.pruefen` | `true` | beim Öffnen des Fensters bei GitHub nachfragen, gedrosselt auf höchstens eine Abfrage je 5 Minuten (Zustand in `%ProgramData%\UpdateManager\selbst-update.json`); der gemerkte Stand steht sofort als Karte da, der frische Abgleich ersetzt ihn, wenn er zurückkommt; lädt nichts |
 | `selbstUpdate.installieren` | `false` | blendet „Neue Version installieren“ ein; **erst mit Signatur freischalten** |
 
 Solange `$SU_SignaturAussteller` in `selbst-update.ps1` leer ist (Setup
@@ -26,10 +26,11 @@ Sprache“, 25.11.2026): Die Karte „Selbst-Update“ in den Einstellungen trä
 den Regler für `pruefen` (an/aus, gespeichert in update-config.local.json)
 und den klaren Hinweis, dass „installieren“ ohne Signatur ausgeschaltet
 bleibt; einen Regler dafür gibt es dort nicht, solange die Signatur fehlt.
-Das Ergebnis der Tagesprüfung steht als Statuszeile im Kopf des Fensters,
-auch wenn keine neue Fassung gefunden wurde: zuletzt geprüft, ob aktuell,
-und dass nichts von selbst installiert wird. `installieren` wird vom Fenster
-nie geschrieben.
+Das Ergebnis der Prüfung steht als Statuszeile im Kopf des Fensters, auch
+wenn keine neue Fassung gefunden wurde: zuletzt geprüft, ob aktuell, und
+dass nichts von selbst installiert wird; bei ausgeschaltetem Schalter bleibt
+der letzte gemerkte Stand dort stehen. `installieren` wird vom Fenster nie
+geschrieben.
 
 Umgesetzt abweichend vom ersten Entwurf: Der Ablauf läuft in einem eigenen Faden
 (Fenster steht nicht), die Datei bleibt bis zum Ende des Setups mit gesperrtem
@@ -58,19 +59,24 @@ installiert sie auf einen Klick.
 
    `releases/latest` liefert nie Vorabfassungen und nie Entwürfe; `v3.2.0-rc1`
    erreicht also nur, wer es von Hand holt.
-   Höchstens **einmal am Tag** fragen (Zeitpunkt in
+   **Bei jedem Öffnen des Fensters** fragen, aber gedrosselt: höchstens eine
+   Abfrage je 5 Minuten (Zeitpunkt in
    `%ProgramData%\UpdateManager\selbst-update.json` merken). Ohne Anmeldung
-   erlaubt GitHub 60 Abfragen je Stunde und Adresse, das reicht weit.
+   erlaubt GitHub 60 Abfragen je Stunde und Adresse, das reicht weit. Der
+   gemerkte Stand steht sofort als Karte da; erst wenn die frische Abfrage
+   zurückkommt, ersetzt sie ihn.
 
 2. **Vergleichen**: `tag_name` ohne `v` gegen `$UpdaterVersion`, als
    `[version]` (nicht als Text, sonst ist `3.10.0` kleiner als `3.9.0`).
    Vorabteile hinter `-` werden abgeschnitten.
 
-3. **Anzeigen**: Ist die Fassung neuer, erscheint im Kopf des Fensters eine
-   Zeile „Version 3.3.0 ist verfügbar“ mit dem Knopf **„Neue Version
-   installieren“** und einem Link auf die Release-Notizen. Kein Aufdrängen:
-   kein Dialog, der sich vor die Arbeit schiebt, und die Zeile lässt sich
-   für diese Fassung ausblenden („Später“).
+3. **Anzeigen**: Ist die Fassung neuer, erscheint **oben im Fenster ein
+   Banner** (MelucioLabs-Lila, präsenter Rahmen) mit Fassungsnummer,
+   Release-Datum, dem Knopf **„Neue Version installieren“** und einem Link
+   auf die Release-Notizen. Dazu EINMAL je Fassung ein kurzer Hinweis beim
+   Start, der von selbst verschwindet (kein Nachpoppen). Der Banner bleibt
+   bis installiert oder „Später“; kein Dialog, der sich vor die Arbeit
+   schiebt.
 
 4. **Herunterladen**: das Asset `update-manager-setup.exe`
    und `SHA256SUMS.txt` nach `%TEMP%\UpdateManager-Setup\`.

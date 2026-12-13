@@ -124,7 +124,7 @@ $script:GuiTabelleDe = @{
     # Selbst-Update-Karte
     "selbst_titel"           = "Selbst-Update"
     "selbst_version_format"  = "Installierte Fassung: {0}"
-    "schalter_selbst_pruefen" = "Nach neuer Fassung suchen (GitHub, höchstens einmal am Tag)"
+    "schalter_selbst_pruefen" = "Nach neuer Fassung suchen (GitHub, beim Öffnen; höchstens alle 5 Minuten)"
     "selbst_ohne_signatur"   = "Installieren nach dem Laden bleibt ausgeschaltet, solange das Setup nicht signiert ist (CODE-SIGNING-POLICY.md). Der Manager zeigt dann nur den Hinweis auf eine neue Fassung."
     "sprache_label"          = "Sprache"
     "sprache_hinweis"        = "Die Wahl wird gespeichert und das Fenster für die neue Sprache neu geöffnet."
@@ -132,6 +132,7 @@ $script:GuiTabelleDe = @{
 
     # Statuszeile Selbst-Update
     "self_zeile_aus"         = "Selbst-Update: Prüfung auf neue Fassung ausgeschaltet (Einstellungen)."
+    "self_zeile_aus_stand_format" = "Selbst-Update: Prüfung ausgeschaltet (Einstellungen). Zuletzt {0} geprüft: Version {1} ist aktuell. Nichts wird von selbst installiert."
     "self_zeile_aktuell_format" = "Selbst-Update: zuletzt {0} geprüft: Version {1} ist aktuell. Nichts wird von selbst installiert."
     "self_zeile_erreicht_nicht" = "Selbst-Update: Prüfung nicht erreichbar, erneut beim nächsten Start."
     "heute"                  = "heute"
@@ -166,6 +167,8 @@ $script:GuiTabelleDe = @{
 
     # Selbst-Update: Fassung und Installieren
     "fassung_verfuegbar_format" = "Version {0} ist verfügbar."
+    "fassung_banner_format"  = "Neue Fassung verfügbar: Version {0} vom {1}"
+    "toast_weg"               = "Zum Wegklicken"
     "selbst_unsigniert_hinweis" = "Das Setup ist noch nicht signiert; Windows meldet evtl. einen unbekannten Herausgeber. Die Prüfsumme wird vor dem Start geprüft."
     "selbst_ja_installieren" = "Ja, installieren"
     "selbst_wird_geladen"    = "Wird geladen und installiert …"
@@ -269,7 +272,7 @@ $script:GuiTabelleEn = @{
     # Self update card
     "selbst_titel"           = "Self update"
     "selbst_version_format"  = "Installed version: {0}"
-    "schalter_selbst_pruefen" = "Look for a new version (GitHub, at most once a day)"
+    "schalter_selbst_pruefen" = "Look for a new version (GitHub, on opening; at most every 5 minutes)"
     "selbst_ohne_signatur"   = "Installing after download stays off while the setup is unsigned (CODE-SIGNING-POLICY.md). The manager then only shows the notice of a new version."
     "sprache_label"          = "Language"
     "sprache_hinweis"        = "The choice is saved and the window opens again in the new language."
@@ -277,6 +280,7 @@ $script:GuiTabelleEn = @{
 
     # Self update status line
     "self_zeile_aus"         = "Self update: the check for new versions is off (Settings)."
+    "self_zeile_aus_stand_format" = "Self update: the check is off (Settings). Last checked {0}: version {1} is current. Nothing installs on its own."
     "self_zeile_aktuell_format" = "Self update: last checked {0}, version {1} is current. Nothing installs on its own."
     "self_zeile_erreicht_nicht" = "Self update: the check did not reach GitHub, trying again at the next start."
     "heute"                  = "today"
@@ -311,6 +315,8 @@ $script:GuiTabelleEn = @{
 
     # Self update: release and install
     "fassung_verfuegbar_format" = "Version {0} is available."
+    "fassung_banner_format"  = "New version available: version {0} ({1})"
+    "toast_weg"               = "Click to dismiss"
     "selbst_unsigniert_hinweis" = "The setup is not signed yet; Windows may report an unknown publisher. The checksum is verified before it starts."
     "selbst_ja_installieren" = "Yes, install"
     "selbst_wird_geladen"    = "Being downloaded and installed …"
@@ -514,15 +520,21 @@ function Get-SelbstUpdateZeitpunkt {
 function Text-SelbstUpdateHinweis {
     <#
         Der Satz fuer die Statuszeile (Davids Wunsch, 25.11.2026): Sagt das
-        Ergebnis der Tagespruefung UND, dass kein Installieren von selbst
-        ablaeuft. Rein, die Probe kann ihn in beiden Sprachen abfragen.
+        Ergebnis der Pruefung UND, dass kein Installieren von selbst ablaeuft.
+        Ausgeschaltet heisst seit dem Leiti-Auftrag 13.12.2026 nicht mehr
+        "keine Aussage": der letzte gemerkte Stand bleibt lesbar, nur das
+        automatische Nachfragen ist aus. Rein, die Probe kann ihn in beiden
+        Sprachen abfragen.
     #>
     param([bool]$PruefenAn, [string]$Zeitpunkt, [bool]$NeueFassung, [string]$Version, [string]$Sprache = 'de')
     if (-not $PruefenAn) {
-        return (Get-GuiSprachText 'self_zeile_aus' $Sprache)
+        if ([string]::IsNullOrWhiteSpace($Zeitpunkt)) {
+            return (Get-GuiSprachText 'self_zeile_aus' $Sprache)
+        }
+        return (Get-GuiSprachText 'self_zeile_aus_stand_format' $Sprache) -f $Zeitpunkt, $Version
     }
     if ($NeueFassung) {
-        # Der Hinweis auf die Fassung steht in der eigenen Zeile darueber.
+        # Der Hinweis auf die Fassung steht im Banner darueber.
         return ''
     }
     if ([string]::IsNullOrWhiteSpace($Zeitpunkt)) {

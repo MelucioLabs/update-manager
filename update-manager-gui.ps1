@@ -238,6 +238,11 @@ $xamlText = @'
          jeweils die Werte der hellen und der dunklen Palette. -->
     <SolidColorBrush x:Key="Akzent"       Color="__AKZENT__"/>
     <SolidColorBrush x:Key="AkzentText"   Color="__AKZENTTEXT__"/>
+    <!-- AkzentFlaeche: Banner-Grund des Selbst-Update-Hinweises (Leiti-
+         Auftrag 13.12.2026), ein Lila-Schimmer statt der vollen Flaeche:
+         Schrift bleibt Schrift (15,5:1 hell / 12,5:1 dunkel), der Akzent-
+         Rahmen bleibt Flaeche (3,5:1). -->
+    <SolidColorBrush x:Key="AkzentFlaeche" Color="__AKZENTFLAECHE__"/>
     <SolidColorBrush x:Key="AkzentKnopf"  Color="__AKZENTKNOPF__"/>
     <SolidColorBrush x:Key="AkzentKnopfH" Color="__AKZENTKNOPFH__"/>
     <SolidColorBrush x:Key="AkzentKnopfP" Color="__AKZENTKNOPFP__"/>
@@ -447,16 +452,46 @@ $xamlText = @'
 
   <Grid Margin="22">
     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
+
+  <!-- Banner neue Fassung (Leiti-Auftrag 13.12.2026, Punkt 2): Eine neue
+       Fassung darf nicht als Textzeile untergehen. Der Banner steht ganz
+       oben ueber allem, in der Marken-Farbe, und bleibt stehen, bis
+       installiert oder "Später" gedrueckt wurde. Eingeblendet wird er erst,
+       wenn eine neuere Fassung existiert. -->
+  <Border x:Name="BannerNeueFassung" Grid.Row="0" CornerRadius="12" Margin="0,0,0,14"
+          Background="{StaticResource AkzentFlaeche}" BorderBrush="{StaticResource Akzent}"
+          BorderThickness="2" Padding="16,12" Visibility="Collapsed">
+    <WrapPanel x:Name="ZeileNeueFassung" Orientation="Horizontal">
+      <TextBlock Style="{StaticResource Symbol}" Text="&#xE896;" Foreground="{StaticResource AkzentText}"
+                 VerticalAlignment="Center" Margin="0,0,10,0"/>
+      <TextBlock x:Name="TxtNeueFassung" FontSize="14" FontWeight="SemiBold"
+                 Foreground="{StaticResource Schrift}" VerticalAlignment="Center"
+                 Margin="0,0,12,0" TextWrapping="Wrap"/>
+      <TextBlock FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0">
+        <Hyperlink x:Name="LinkNeueFassung" NavigateUri="https://meluciolabs.de/update"
+                   Foreground="{StaticResource AkzentText}">__T_was_ist_neu__</Hyperlink>
+      </TextBlock>
+      <TextBlock x:Name="TxtLinkSeite" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0">
+        <Hyperlink x:Name="LinkUpdateSeite" NavigateUri="https://meluciolabs.de/update"
+                   Foreground="{StaticResource AkzentText}">__T_herunterladen__</Hyperlink>
+      </TextBlock>
+      <Button x:Name="BtnNeueFassung" Style="{StaticResource KnopfLeise}" Margin="0,0,8,0"
+              Content="__T_neue_fassung_knopf__" Visibility="Collapsed"/>
+      <Button x:Name="BtnFassungSpaeter" Style="{StaticResource KnopfLeise}" Margin="0" Content="__T_spaeter__"/>
+    </WrapPanel>
+  </Border>
+
   <!-- Responsive Fassung (Chip 49, David, 25.11.2026): Der INHALT der
        Seiten 0 bis 4 laeuft in einem ScrollViewer, die Knopfreihe haengt
        AUSSERHALB davon und bleibt dadurch auch auf kleinen Screens (Laptop,
        Querformat) immer sichtbar. Die Fensterhoehe wird beim Aufbau an das
        Arbeitsfeld geklemmt (SystemParameters.WorkArea, siehe unten) - je
        nach Aufloesung, nicht einfach groesser. -->
-  <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,2,0">
+  <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,2,0">
   <Grid>
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
@@ -497,25 +532,6 @@ $xamlText = @'
         <TextBlock x:Name="TxtLetztePruefung" Text="" FontSize="12"
                    Foreground="{StaticResource SchriftLei}" Margin="0,3,0,0" TextWrapping="Wrap"
                    Visibility="Collapsed"/>
-        <!-- Neue Fassung (SELBST-UPDATE.md): erst sichtbar, wenn die
-             Tagesabfrage eine neuere gefunden hat. Kein Dialog, der sich vor
-             die Arbeit schiebt. -->
-        <WrapPanel x:Name="ZeileNeueFassung" Orientation="Horizontal" Margin="0,8,0,0" Visibility="Collapsed">
-          <TextBlock x:Name="TxtNeueFassung" FontSize="12" FontWeight="SemiBold"
-                     Foreground="{StaticResource AkzentText}" VerticalAlignment="Center"
-                     Margin="0,0,12,0" TextWrapping="Wrap"/>
-          <TextBlock FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0">
-            <Hyperlink x:Name="LinkNeueFassung" NavigateUri="https://meluciolabs.de/update"
-                       Foreground="{StaticResource AkzentText}">__T_was_ist_neu__</Hyperlink>
-          </TextBlock>
-          <TextBlock x:Name="TxtLinkSeite" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0">
-            <Hyperlink x:Name="LinkUpdateSeite" NavigateUri="https://meluciolabs.de/update"
-                       Foreground="{StaticResource AkzentText}">__T_herunterladen__</Hyperlink>
-          </TextBlock>
-          <Button x:Name="BtnNeueFassung" Style="{StaticResource KnopfLeise}" Margin="0,0,8,0"
-                  Content="__T_neue_fassung_knopf__" Visibility="Collapsed"/>
-          <Button x:Name="BtnFassungSpaeter" Style="{StaticResource KnopfLeise}" Margin="0" Content="__T_spaeter__"/>
-        </WrapPanel>
       </StackPanel>
     </StackPanel>
 
@@ -718,7 +734,7 @@ $xamlText = @'
   </Grid>
   </ScrollViewer>
 
-  <Grid Grid.Row="1" Margin="0,16,0,0">
+  <Grid Grid.Row="2" Margin="0,16,0,0">
       <TextBlock x:Name="TxtStatus" Text="" VerticalAlignment="Center"
                  Foreground="{StaticResource SchriftLei}" FontSize="12" TextWrapping="Wrap"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -748,6 +764,19 @@ $xamlText = @'
         </Button>
       </StackPanel>
     </Grid>
+
+    <!-- Einmaliger Hinweis beim Start (Leiti-Auftrag 13.12.2026, Punkt 2):
+         schwebt ueber dem Inhalt, verschwindet von selbst, ein Klick macht
+         ihn sofort weg. Er kommt EINMAL je Fassung (gemeldet im Zustand),
+         der Banner oben bleibt davon unberuehrt stehen. Als letztes Kind
+         gezeichnet, damit er ueber allem liegt. -->
+    <Border x:Name="ToastNeueFassung" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top"
+            Margin="0,12,0,0" CornerRadius="10" Padding="18,10" Visibility="Collapsed"
+            Background="{StaticResource Karte}" BorderBrush="{StaticResource Akzent}"
+            BorderThickness="2" Cursor="Hand" ToolTip="__T_toast_weg__">
+      <TextBlock x:Name="TxtToastNeueFassung" FontSize="13" FontWeight="SemiBold"
+                 Foreground="{StaticResource Schrift}"/>
+    </Border>
   </Grid>
 </Window>
 '@
@@ -790,6 +819,7 @@ $Palette = if ($AppsHell) {
     @{ GRUND = '#FFFAFAFC'; KARTE = '#FFFFFFFF'; TIEF = '#FFF1F1F4'
        SCHRIFT = '#FF17171B'; SCHRIFTLEI = '#FF5A5A66'; PROTOKOLL = '#FF2A2A33'
        AKZENT = '#FF7C6AF5'; AKZENTTEXT = '#FF5B47D6'
+       AKZENTFLAECHE = '#FFEFEDFC'
        AKZENTKNOPF = '#FF5B47D6'; AKZENTKNOPFH = '#FF4C3AC0'; AKZENTKNOPFP = '#FF4E40B8'
        BAHN = '#FF7A7A8E'; KNAUF = '#FFFFFFFF'; KNOPF = '#FFE8E8EE'; KNOPFHOVER = '#FFDCDCE6'
        RAND = '#FFDDDDDD'; RANDSTARK = '#FF666666'
@@ -798,6 +828,7 @@ $Palette = if ($AppsHell) {
     @{ GRUND = '#FF17171B'; KARTE = '#FF22222A'; TIEF = '#FF101014'
        SCHRIFT = '#FFF2F2F5'; SCHRIFTLEI = '#FF9A9AA8'; PROTOKOLL = '#FFC8C8D2'
        AKZENT = '#FF7C6AF5'; AKZENTTEXT = '#FFA99EF8'
+       AKZENTFLAECHE = '#FF2B2750'
        AKZENTKNOPF = '#FF5B47D6'; AKZENTKNOPFH = '#FF6F5BE4'; AKZENTKNOPFP = '#FF6355D0'
        BAHN = '#FF5A5A6C'; KNAUF = '#FFE6E6EC'; KNOPF = '#FF2E2E38'; KNOPFHOVER = '#FF3A3A46'
        RAND = '#FF3D3D5C'; RANDSTARK = '#FFA8A8B8'
@@ -875,7 +906,7 @@ foreach ($name in @('TxtHardware','TxtLetzterLauf','LinkMelucio','ChkWinget','Ch
                     'LiveRahmen','TxtLive','Fortschritt','TxtStatus','TxtZeit','BtnZeit','TxtAufgabe',
                     'BtnProtokoll','BtnSchliessen','BtnPruefen','BtnStart',
                     'ZeileNeueFassung','TxtNeueFassung','LinkNeueFassung','TxtLinkSeite','LinkUpdateSeite',
-                    'BtnNeueFassung','BtnFassungSpaeter',
+                    'BtnNeueFassung','BtnFassungSpaeter','BannerNeueFassung','ToastNeueFassung','TxtToastNeueFassung',
                     'PanelEinstellungen','KarteErgebnis','StreifenErgebnis','TxtZahl','TxtErgebnis','TxtErgebnisZeit','PanelDetails',
                     'TxtIconErgebnis','KachelEinstellungen','KachelVerlauf','TxtBtnFilterFehler',
                     'BtnFilterAlles','BtnFilterFehler',
@@ -1575,9 +1606,12 @@ $E.ChkSelbstPruefen.Add_Click({
     if (-not $E.ChkSelbstPruefen.IsChecked) {
         Zeige-SelbstUpdateStatus -Schalter @{ Pruefen = $false } -Zustand $null
     } else {
+        # Manueller Klick prueft TROTZ Drossel (Leiti-Auftrag 13.12.2026,
+        # Punkt 3): Der Schalter sagt, was VON SELBST passiert, nicht was ein
+        # Klick darf.
         $script:NeueFassung = $null
-        $E.ZeileNeueFassung.Visibility = 'Collapsed'
-        Pruefe-Neue-Fassung
+        $E.BannerNeueFassung.Visibility = 'Collapsed'
+        Pruefe-Neue-Fassung -Erzwungen
     }
 })
 
@@ -2090,38 +2124,89 @@ function Lade-Nebenher {
 # ---------------------------------------------------------------------------
 $script:NeueFassung = $null
 $SUStatus = @{ Bestaetigt = $false }
+$script:ToastTakt = $null
+
+function Format-FassungDatum {
+    # Release-Datum lesbar: de dd.MM.yyyy, en yyyy-MM-dd.
+    param([datetime]$Datum)
+    $muster = if ($Sprache -eq 'en') { 'yyyy-MM-dd' } else { 'dd.MM.yyyy' }
+    return $Datum.ToString($muster, [Globalization.CultureInfo]::InvariantCulture)
+}
 
 function Zeige-NeueFassung {
+    <# Banner statt Textzeile (Leiti-Auftrag 13.12.2026, Punkt 2): Eine neue
+       Fassung darf nicht zwischen den Kopfzeilen untergehen. Der Banner
+       steht ganz oben, in der Marken-Farbe, mit Fassung, Datum und dem Weg
+       zum Installieren; die Bestaetigungslogik bleibt beim Knopf. #>
     param($Fassung, $Schalter)
     $zustand = Lies-SelbstUpdateZustand $SelbstUpdateZustand
     $aus = if ($zustand -and $zustand.PSObject.Properties['ausgeblendet']) { "$($zustand.ausgeblendet)" } else { '' }
     if ($aus -and $aus -eq $Fassung.Tag) { return }     # "Später" gilt für diese Fassung
     $script:NeueFassung = $Fassung
-    $E.TxtNeueFassung.Text = ($T['fassung_verfuegbar_format'] -f $Fassung.Version)
+    $E.TxtNeueFassung.Text = if ($Fassung.Datum) {
+        ($T['fassung_banner_format'] -f $Fassung.Version, (Format-FassungDatum $Fassung.Datum))
+    } else {
+        ($T['fassung_verfuegbar_format'] -f $Fassung.Version)
+    }
     $E.LinkNeueFassung.NavigateUri = [uri]$Fassung.Notizen
     $E.BtnNeueFassung.Visibility = if ($Schalter.Installieren) { 'Visible' } else { 'Collapsed' }
     $E.TxtLinkSeite.Visibility   = if ($Schalter.Installieren) { 'Collapsed' } else { 'Visible' }
-    $E.ZeileNeueFassung.Visibility = 'Visible'
+    $E.BannerNeueFassung.Visibility = 'Visible'
     $E.TxtSelbstUpdate.Visibility = 'Collapsed'
+    Zeige-FassungMeldung $Fassung $zustand
 }
 
-# Hoechstens einmal am Tag bei GitHub fragen; sonst den gemerkten Stand zeigen.
-# Die Abfrage laeuft in einem eigenen Faden (wie Lade-Nebenher): Das Fenster
-# darf dabei nicht stehen.
+function Zeige-FassungMeldung {
+    <# Einmaliger Hinweis beim Start (Leiti-Auftrag 13.12.2026, Punkt 2):
+       Der Toast poppt GENAU EINMAL je Fassung (gemeldet im Zustand), auch
+       wenn der Banner aus dem Cache schon stand, und verschwindet von
+       selbst. Kein Nachpoppen: der Banner oben bleibt bis installiert. #>
+    param($Fassung, $Zustand)
+    $gemeldet = if ($Zustand -and $Zustand.PSObject.Properties['gemeldet']) { "$($Zustand.gemeldet)" } else { '' }
+    if ($gemeldet -eq $Fassung.Tag) { return }
+    $aus = if ($Zustand -and $Zustand.PSObject.Properties['ausgeblendet']) { "$($Zustand.ausgeblendet)" } else { '' }
+    $stempel = if ($Zustand -and $Zustand.PSObject.Properties['geprueft']) { "$($Zustand.geprueft)" } else { '' }
+    Schreibe-SelbstUpdateZustand $SelbstUpdateZustand $Fassung $aus $Fassung.Tag $stempel
+    $E.TxtToastNeueFassung.Text = ($T['fassung_verfuegbar_format'] -f $Fassung.Version)
+    $E.ToastNeueFassung.Visibility = 'Visible'
+    if ($script:ToastTakt) { $script:ToastTakt.Stop() }
+    $script:ToastTakt = New-Object System.Windows.Threading.DispatcherTimer
+    $script:ToastTakt.Interval = [TimeSpan]::FromSeconds(8)
+    $script:ToastTakt.Add_Tick({
+        $script:ToastTakt.Stop()
+        $E.ToastNeueFassung.Visibility = 'Collapsed'
+    }.GetNewClosure())
+    $script:ToastTakt.Start()
+}
+
+# Beim Oeffnen IMMER nachsehen (Leiti-Auftrag 13.12.2026, Punkt 1): Die
+# Abfrage ist billig (releases/latest), aber sie laeuft nicht bei jedem
+# Fensterchen neu - die Drossel (Test-SelbstUpdateDrossel, 5 Minuten, Zustand
+# in ProgramData) haelt OEffnen in Schach. Der gemerkte Stand steht SOFORT da
+# (Sofort-Anzeige), die frische Abfrage ersetzt ihn, wenn sie zurueckkommt.
+# -Erzwungen: der Schalter im Einstellungen-Bereich prueft trotz Drossel.
+# Der Schalter "pruefen" bleibt Herr der Lage: aus heisst automatisch NICHT
+# fragen, aber die Karte zeigt den letzten Stand (Punkt 3).
 function Pruefe-Neue-Fassung {
+    param([switch]$Erzwungen)
     if (-not $SelbstUpdateGeladen) { return }
     $schalter = Lies-SelbstUpdateSchalter $SkriptOrdner
+    $zustand = Lies-SelbstUpdateZustand $SelbstUpdateZustand
     if (-not $schalter.Pruefen) {
         Zeige-SelbstUpdateStatus -Schalter $schalter -Zustand $zustand
         return
     }
-    $zustand = Lies-SelbstUpdateZustand $SelbstUpdateZustand
-    if (Test-HeuteSchonGefragt $zustand) {
-        $f = Lies-GemerkteFassung $zustand
-        if ($f -and (Test-FassungNeuer $f.Tag $UpdaterVersion)) { Zeige-NeueFassung $f $schalter }
-        else { Zeige-SelbstUpdateStatus -Schalter $schalter -Zustand $zustand }
-        return
-    }
+    $f = Lies-GemerkteFassung $zustand
+    if ($f -and (Test-FassungNeuer $f.Tag $UpdaterVersion)) { Zeige-NeueFassung $f $schalter }
+    else { Zeige-SelbstUpdateStatus -Schalter $schalter -Zustand $zustand }
+    if (-not $Erzwungen -and (Test-SelbstUpdateDrossel $zustand)) { return }
+    Starte-FassungsAbfrage -Schalter $schalter
+}
+
+# Die eigentliche Abfrage, in einem eigenen Faden (wie Lade-Nebenher): Das
+# Fenster darf dabei nicht stehen.
+function Starte-FassungsAbfrage {
+    param($Schalter)
     $rs = [runspacefactory]::CreateRunspace()
     $rs.Open()
     $rs.SessionStateProxy.SetVariable('Modul', $SelbstUpdateDatei)
@@ -2143,13 +2228,13 @@ function Pruefe-Neue-Fassung {
             # Eine aufgeraumte Netzantwort (kein Netz, Fehler) ist NICHT das
             # Ergebnis "kein Update": Schriebe man sie weg, ginge die gemerkte
             # Fassung verloren und geprueft staende auf "jetzt" - ein einzelner
-            # Fehlschlag versteckte einen verfuegbaren Hinweis fuer 24 Stunden.
+            # Fehlschlag versteckte einen verfuegbaren Hinweis fuer 5 Minuten.
             # Ein Fehlschlag schreibt nur den Abfragestempel, die gemerkte
             # Fassung bleibt stehen und zeigt sich beim naechsten Oeffnen.
             $merker = if ($f) { $f } else { Lies-GemerkteFassung $alt }
             Schreibe-SelbstUpdateZustand $SelbstUpdateZustand $merker $aus
-            if ($f) { Zeige-NeueFassung $f $schalter }
-            else { Zeige-SelbstUpdateStatus -Schalter $schalter -Zustand (Lies-SelbstUpdateZustand $SelbstUpdateZustand) }
+            if ($f) { Zeige-NeueFassung $f $Schalter }
+            else { Zeige-SelbstUpdateStatus -Schalter $Schalter -Zustand (Lies-SelbstUpdateZustand $SelbstUpdateZustand) }
         } catch { } finally { $ps.Dispose(); $rs.Dispose() }
     }.GetNewClosure())
     $warten.Start()
@@ -2160,7 +2245,13 @@ $E.BtnFassungSpaeter.Add_Click({
         $z = Lies-SelbstUpdateZustand $SelbstUpdateZustand
         Schreibe-SelbstUpdateZustand $SelbstUpdateZustand (Lies-GemerkteFassung $z) $script:NeueFassung.Tag
     }
-    $E.ZeileNeueFassung.Visibility = 'Collapsed'
+    $E.BannerNeueFassung.Visibility = 'Collapsed'
+})
+
+# Klick auf den Toast: sofort weg (der Banner oben bleibt stehen).
+$E.ToastNeueFassung.Add_MouseLeftButtonUp({
+    if ($script:ToastTakt) { $script:ToastTakt.Stop() }
+    $E.ToastNeueFassung.Visibility = 'Collapsed'
 })
 
 foreach ($l in @($E.LinkNeueFassung, $E.LinkUpdateSeite)) {
