@@ -2927,8 +2927,17 @@ function Invoke-SilentUpdate {
                                 -TimeoutSeconds $timeout
 
                             if ($pkgResult.TimedOut) {
-                                # The package that hung --all is now named here.
+                                # The hung package is named here, and the
+                                # timeout counts as an error AT THIS SPOT,
+                                # not only via the collected list below: the
+                                # release probe checks exactly this (every
+                                # TimedOut branch fills the error list),
+                                # and its rule is the honest reading of the
+                                # 24.09.2026 incident — a timeout may never
+                                # be silent for even a single line. Same
+                                # wording as the pinned branch in step 2b.
                                 Write-Log "$($T['silent_winget_timeout']) $($pkg.Name) ($timeout s$(Get-ZeitgrenzeHinweis $pkgResult))" "ERROR"
+                                $errors += "Winget: $($T['silent_winget_timeout']) $($pkg.Name) ($timeout s)"
                                 $haengt += $pkg.Name
                             } elseif (Test-WingetInstallOk $pkgResult) {
                                 $updatedNames += $pkg.Name
@@ -2943,12 +2952,12 @@ function Invoke-SilentUpdate {
                     if ($haengt.Count -eq 0) {
                         # Every pending package got its own bounded run and none
                         # hung: the --all timeout no longer means "stalled
-                        # overnight", so the error is retracted.
+                        # overnight", so the error is retracted. A package
+                        # that DID hang above carried its own error line into
+                        # $errors right away — nothing left to add here.
                         $errors = @($errors | Where-Object { $_ -ne $allTimeoutFehler })
                         Write-Log $T['silent_winget_fallback_ok'] "INFO"
                         $fallbackUebernommen = $true
-                    } else {
-                        $errors += "Winget: $($T['silent_winget_timeout']) $($haengt -join ', ')"
                     }
                 }
             }

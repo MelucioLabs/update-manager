@@ -66,7 +66,19 @@ param(
     # Die Probe ruft das Fenster in beiden Sprachen auf; im Fenster selbst
     # schaltet der Punkt in den Einstellungen um.
     [ValidateSet('', 'de', 'en')]
-    [string]$Sprache = ''
+    [string]$Sprache = '',
+
+    # Restart WITHOUT the opening check (Leiti order, 13.12.2026): set only
+    # by Starte-FensterNeu on a language switch. The restarted window shows
+    # the cached check stand instead of looking again — the language is
+    # cosmetics, the stand is knowledge, and one must not touch the other.
+    [switch]$OhneAutoPruefung,
+
+    # Workshop override for the probe ONLY: points the cached-check file at
+    # a temp copy, so the opening card can be measured without touching this
+    # machine's real stand. Empty (the normal case) means: ProgramData, as
+    # installed.
+    [string]$PruefstandDatei = ''
 )
 
 # ============================================
@@ -117,8 +129,17 @@ $SelbstUpdateZustand = Join-Path $env:ProgramData 'UpdateManager\selbst-update.j
 $SelbstUpdateOrdner  = Join-Path $env:ProgramData 'UpdateManager\setup'
 # Stand der letzten Pruefung (Feldtest 26.11.2026), gleiche Sorte Datei wie
 # selbst-update.json: kleine Maschine-Sache in ProgramData, nicht im Ordner
-# neben den Skripten.
-$PruefstandDatei = Join-Path $env:ProgramData 'UpdateManager\pruefstand.json'
+# neben den Skripten. Der Workshop-Override (-PruefstandDatei, nur fuer die
+# Probe) lenkt sie auf eine Temp-Kopie; der normale Lauf liest ProgramData.
+$PruefstandOverride = [bool]$PruefstandDatei
+if (-not $PruefstandDatei) {
+    $PruefstandDatei = Join-Path $env:ProgramData 'UpdateManager\pruefstand.json'
+}
+# How old a cached check may be before a start looks again (Leiti order,
+# 13.12.2026): the machine stays the same machine, so a start SHOWS the
+# stand; only a stale one (older than this many hours, or none at all)
+# justifies an automatic check. BtnPruefen and the nightly run always do.
+$PruefstandMaxStunden = 24
 # Kennung des laufenden Fensters (Feldtest 26.11.2026, Punkt 1): Der Starter
 # (.vbs) fragt sonst die Kommandozeile per WMI ab; bei einem ERHOEHTEN
 # Fenster liest er die als nicht erhöhter Prozess nicht (CommandLine = NULL),
@@ -1215,7 +1236,15 @@ $Takt.Add_Tick({
             $schluss = Bilde-Abschluss -Art $Lauf.art -ExitCode $code -Minuten $dauer
             # Stand merken (Feldtest 26.11.2026): Jedes beendete Nachsehen,
             # automatisch wie von Hand, landet als "Zuletzt geprüft" im Kopf.
-            if ($Lauf.art -eq 'pruefen') { Schreibe-Pruefstand; Zeige-LetztePruefung }
+            # Seit dem 13.12.2026 mit dem Ergebnis dabei, damit der naechste
+            # Start die Karte zeigen kann, statt wieder nachzusehen.
+            if ($Lauf.art -eq 'pruefen') {
+                $sicherVar = Get-Variable -Name SicherZahl -Scope Script -ErrorAction SilentlyContinue
+                $sicherStand = if ($sicherVar) { [int]$sicherVar.Value } else { 0 }
+                Schreibe-Pruefstand -Gut ([bool]$schluss.Gut) -Sicher $sicherStand `
+                    -FehlerText $(if (-not $schluss.Gut) { "$($schluss.Status)" } else { '' })
+                Zeige-LetztePruefung
+            }
             Schreibe ''
             Schreibe $schluss.Protokoll
             if ($schluss.Gut) { Setze-Beschaeftigt $false $schluss.Status -Gut }
@@ -1286,16 +1315,86 @@ function Write-EigenesLog {
 }
 
 # Zuletzt geprueft (Feldtest 26.11.2026, Punkt 2): Der Stand wird nach JEDEM
-# beendeten Nachsehen weggeschrieben, automatisch wie von Hand. Ein fehl- oder
-# misslungener Schreibvorgang darf das Fenster nicht beruehren: Die Zeile fehlt
-# dann einfach einmal, der naechste Lauf schreibt sie wieder.
+# beendeten Nachsehen weggeschrieben, automatisch wie von Hand. Seit dem
+# 13.12.2026 steht im Stand auch das ERGEBNIS (gut, Zahl offener
+# Sicherheitsupdates, Fehlertext) — der naechste Start zeigt ihn als Karte,
+# statt sofort wieder nachzusehen (Leiti-Auftrag). Ein fehl- oder
+# misslungener Schreibvorgang darf das Fenster nicht beruehren: Die Zeile
+# fehlt dann einfach einmal, der naechste Lauf schreibt sie wieder.
 function Schreibe-Pruefstand {
+    param([string]$Datei = $PruefstandDatei, [bool]$Gut, [int]$Sicher = 0, [string]$FehlerText = '')
     try {
-        $ordner = Split-Path $PruefstandDatei
+        $ordner = Split-Path $Datei
         if (-not (Test-Path $ordner)) { New-Item -ItemType Directory -Force -Path $ordner | Out-Null }
-        @{ zeit = (Get-Date).ToString('yyyy-MM-dd HH:mm') } | ConvertTo-Json -Compress |
-            Set-Content -LiteralPath $PruefstandDatei -Encoding UTF8
+        @{ zeit = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+           gut = [bool]$Gut
+           sicher = [int]$Sicher
+           fehlertext = "$FehlerText" } | ConvertTo-Json -Compress |
+            Set-Content -LiteralPath $Datei -Encoding UTF8
     } catch { }
+}
+
+# The cached check as values: $null when no readable stand WITH a result
+# exists (old entries carry only the time — nothing to show as a card, the
+# header line keeps covering them). Never throws; a broken file reads as
+# "no stand", the next check rewrites it.
+function Lese-Pruefstand {
+    param([string]$Datei = $PruefstandDatei)
+    try {
+        if (-not (Test-Path -LiteralPath $Datei)) { return $null }
+        $stand = Get-Content -LiteralPath $Datei -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $stand -or -not "$($stand.zeit)") { return $null }
+        if (-not $stand.PSObject.Properties['gut']) { return $null }
+        $wann = [datetime]::ParseExact("$($stand.zeit)", 'yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+        # Property checks, not direct reads: under StrictMode a missing field
+        # of a hand-written stand would throw, and a broken stand must read
+        # as "no stand", never as a broken window.
+        $sicherWert = if ($stand.PSObject.Properties['sicher']) { [int]$stand.sicher } else { 0 }
+        $fehlerWert = if ($stand.PSObject.Properties['fehlertext']) { "$($stand.fehlertext)" } else { '' }
+        return @{ Zeit = $wann; Gut = [bool]$stand.gut; Sicher = $sicherWert; FehlerText = $fehlerWert }
+    } catch { return $null }
+}
+
+# Fresh enough to skip the opening check? True only for a readable stand
+# younger than $PruefstandMaxStunden (default 24 h, Leiti order 13.12.2026).
+# Missing, unreadable or old entries read as stale: the start looks again.
+function Test-PruefstandFrisch {
+    param([string]$Datei = $PruefstandDatei, [int]$MaxStunden = $PruefstandMaxStunden)
+    try {
+        if (-not (Test-Path -LiteralPath $Datei)) { return $false }
+        $stand = Get-Content -LiteralPath $Datei -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $stand -or -not "$($stand.zeit)") { return $false }
+        $wann = [datetime]::ParseExact("$($stand.zeit)", 'yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+        return (((Get-Date) - $wann).TotalHours -lt $MaxStunden)
+    } catch { return $false }
+}
+
+# The opening card from the cache (Leiti order 13.12.2026): a start is not a
+# reason to check — the machine is the same one, so the window STATES what
+# the last check found, with its Stand-Zeitpunkt in the card's time slot.
+# The header line above ("Zuletzt geprueft") says the same time and steps
+# back for it (house rule: never twice). Returns $true when a cached result
+# was shown; the caller falls back to the last silent run otherwise.
+function Zeige-PruefstandKarte {
+    param([string]$Datei = $PruefstandDatei)
+    $stand = Lese-Pruefstand -Datei $Datei
+    if (-not $stand) { return $false }
+    $wann = $stand.Zeit.ToString('dd.MM.yyyy, HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+    if ($stand.Gut) {
+        # Same wording as the card right after a finished check
+        # (Zeige-LaufErgebnis), rebuilt from the stored counts so the card
+        # speaks the CURRENT window language, not the one of the check.
+        $satz = if ($stand.Sicher -eq 1) { $T['nachgesehen_sicher_eins'] }
+                elseif ($stand.Sicher -gt 1) { ($T['nachgesehen_sicher_zahl_format'] -f $stand.Sicher) }
+                else { $T['nachgesehen_ehrlich'] }
+        Zeige-Ergebnis -Zahl ([string][char]0x2713) -Satz $satz `
+            -Zeit ($T['pruefstand_format'] -f $wann) -Ton $(if ($stand.Sicher -gt 0) { 'warn' } else { 'gut' })
+    } else {
+        Zeige-Ergebnis -Zahl '!' -Satz $stand.FehlerText `
+            -Zeit ($T['pruefstand_format'] -f $wann) -Ton 'schlecht'
+    }
+    $E.TxtLetztePruefung.Visibility = 'Collapsed'
+    return $true
 }
 
 # Kennung schreiben und wegnehmen: Nur das echte Fenster (vor ShowDialog)
@@ -1348,10 +1447,17 @@ function Starte-FensterNeu {
         die Rueckgabekette bleibt, weil derselbe Exit-Wege gilt wie beim
         Start ueber die .bat (Exit-Codes der GUI, Fehler im Fenster und im
         Protokoll).
+
+        -OhneAutoPruefung (Leiti-Auftrag 13.12.2026): Der Neustart nach dem
+        Sprachwechsel darf nicht seinerseits wieder nachsehen — die Sprache
+        wechselt nur die Texte, der gezeigte Pruefstand bleibt stehen.
     #>
-    Start-Process -FilePath $ExePfad -WorkingDirectory $SkriptOrdner -ArgumentList @(
+    param([switch]$OhneAutoPruefung)
+    $argumente = @(
         '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden',
         '-File', ("`"{0}`"" -f $PSCommandPath))
+    if ($OhneAutoPruefung) { $argumente += '-OhneAutoPruefung' }
+    Start-Process -FilePath $ExePfad -WorkingDirectory $SkriptOrdner -ArgumentList $argumente
 }
 
 # Ein gemeinsames Nachsehen, manuell und automatisch (Feldtest 26.11.2026):
@@ -1392,7 +1498,19 @@ $E.BtnPruefen.Add_Click({
 # Proaktive Pruefung (Feldtest 26.11.2026, Punkt 2): Beim Oeffnen sieht der
 # Manager einmal selbst nach, ohne dass jemand einen Knopf drueckt. Installiert
 # wird dabei nichts, es gilt dieselbe Klicksperre wie bei jedem Lauf.
+#
+# Leiti-Auftrag 13.12.2026: Ein Start ist KEIN Grund mehr, von selbst
+# nachzusehen — das Geraet ist dasselbe geblieben. Der Oeffnungs-Lauf bleibt
+# nur fuer einen fehlenden oder veralteten Stand (aelter als
+# $PruefstandMaxStunden Stunden); die Karte zeigt den gecachten Stand mit
+# Zeitpunkt. Knopfdruck (BtnPruefen) und der naechtliche Lauf pruefen immer.
 function Starte-AutoPruefung {
+    # -OhneAutoPruefung rides along from the language-switch restart: texts
+    # only, the shown stand stays. Get-Variable, not a direct read: the probe
+    # calls this function in isolation, under StrictMode.
+    $autoAus = Get-Variable -Name OhneAutoPruefung -Scope Script -ErrorAction SilentlyContinue
+    if ($autoAus -and $autoAus.Value) { return }
+    if (Test-PruefstandFrisch) { return }
     if ($Lauf.ps -or $Lauf.kind -gt 0 -or $Takt.IsEnabled) { return }
     Starte-Nachsehen -Automatisch
 }
@@ -1501,7 +1619,10 @@ function Wechsle-GuiSprache {
     }
     # Neu bauen heisst hier neu starten (eine Fassung, ein Aufbau; einzelne
     # Texte zu tauschen vergisst drei von vier Stellen, siehe MEHRSPRACHIG.md).
-    Starte-FensterNeu
+    # -OhneAutoPruefung (Leiti-Auftrag 13.12.2026): Der Sprachwechsel ist
+    # Kosmetik — das neue Fenster zeigt den gecachten Pruefstand und prueft
+    # NICHT noch einmal von selbst.
+    Starte-FensterNeu -OhneAutoPruefung
     $fenster.Close()
 }
 
@@ -2116,7 +2237,13 @@ $E.BtnNeueFassung.Add_Click({
     $warten.Start()
 })
 
-$fenster.Add_ContentRendered({ Zeige-LetztenLaufKarte; Zeige-LetztePruefung; Aktualisiere-Kacheln; Lade-Nebenher; Pruefe-Neue-Fassung; Starte-AutoPruefung })
+# Beim Oeffnen (Leiti-Auftrag 13.12.2026): Zuerst der gecachte Pruefstand als
+# Karte (mit Stand-Zeitpunkt), erst ohne ihn die Karte des letzten stillen
+# Laufs. Die Kopfzeile darunter kommt zuerst (der Fall ohne Karte braucht
+# sie); zeigt die Karte, tritt sie zurueck — dieselbe Zeit zweimal waere
+# doppelt. Das Nachsehen am Start bleibt nur fuer einen fehlenden oder
+# veralteten Stand — Starte-AutoPruefung entscheidet das allein.
+$fenster.Add_ContentRendered({ Zeige-LetztePruefung; if (-not (Zeige-PruefstandKarte)) { Zeige-LetztenLaufKarte }; Aktualisiere-Kacheln; Lade-Nebenher; Pruefe-Neue-Fassung; Starte-AutoPruefung })
 
 if ($Abbild) {
     # NICHT das Fenster zeichnen, sondern seinen INHALT. Ein Window, das nie
@@ -2151,6 +2278,16 @@ if ($Abbild) {
 }
 
 if ($Selbsttest) {
+    # Mit dem Pruefstand-Override (nur die Probe): die Oeffnungs-Sequenz von
+    # Hand drehen, damit MESSBAR ist, was ein Start zeigt — die gecachte
+    # Karte und ihren Stand-Zeitpunkt — und dass bei frischem Stand KEINE
+    # Pruefung anlaeuft. Ohne Override aendert sich hier nichts: der
+    # bestehende Nachlade-Test liest den echten Stand nur-lesend.
+    if ($PruefstandOverride) {
+        Zeige-LetztePruefung
+        if (-not (Zeige-PruefstandKarte)) { Zeige-LetztenLaufKarte }
+        Starte-AutoPruefung
+    }
     Lade-Nebenher
     $frist = [datetime]::UtcNow.AddSeconds(20)
     while ([datetime]::UtcNow -lt $frist -and
@@ -2165,6 +2302,14 @@ if ($Selbsttest) {
     Write-Host "Hardware:  $($E.TxtHardware.Text)"
     Write-Host "Aufgabe:   $($E.TxtAufgabe.Text)"
     Write-Host "Letzter:   $($E.TxtLetzterLauf.Text)"
+    if ($PruefstandOverride) {
+        Write-Host "Karte:     $($E.TxtErgebnis.Text)"
+        Write-Host "Karte-Zeit: $($E.TxtErgebnisZeit.Text)"
+        if ($Lauf.ps -or $Takt.IsEnabled) {
+            Write-Host 'Auto-Pruefung lief trotzdem an (Stand war frisch)'
+            exit 1
+        }
+    }
     $offen = @()
     if ($E.TxtHardware.Text -eq $T['hardware_bekannt'])     { $offen += 'Hardware' }
     if ($E.TxtAufgabe.Text  -eq $T['aufgabe_bekannt']) { $offen += 'Aufgabe' }

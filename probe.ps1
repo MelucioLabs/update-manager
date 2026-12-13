@@ -35,6 +35,10 @@
      14. Einstellungen — Seed-Vorgaben, Speicher-Roundtrip der Regler
                      (Sprache, Pruefung, Quellen) und die Statuszeile der
                      Selbst-Update-Pruefung in beide Sprachen.
+    14c. Oeffnung   — der Start zeigt den gecachten Pruefstand mit Stand-
+                     Zeitpunkt statt selbst nachzusehen; nur ein fehlender
+                     oder aelterer Stand (24 h) sieht nach, und der Sprach-
+                     wechsel-Neustart prueft nie.
      4b. Fenstertexte — gui-sprache.ps1: beide Tabellen voll und stimmig
                      (wie Punkt 4, nur fuer die Oberflaeche); dazu baut
                      Punkt 5 das Fenster in de UND en und liest je eine
@@ -2160,6 +2164,193 @@ if (Test-Path $Sprach) {
     else { Schlecht "Statuszeile bleibt neben der Fassungszeile stehen: '$leer14'" }
 } else {
     Schlecht 'gui-sprache.ps1 fehlt fuer die Einstellungs-Pruefung (Sektion 14)'
+}
+
+# ── 14c. Start-Karte aus dem Pruefstand, Oeffnungs-Pruefung, Sprachwechsel ──
+# Leiti-Auftrag 13.12.2026: Ein Start ZEIGT den gecachten Pruefstand (Karte
+# mit Stand-Zeitpunkt) statt sofort wieder nachzusehen; von selbst geprueft
+# wird nur bei fehlendem oder aelterem Stand ($PruefstandMaxStunden), und der
+# Neustart nach dem Sprachwechsel prueft GAR nicht. Drei Sorten Pruefung:
+#   (a) die reinen Funktionen gegen Temp-Dateien (Roundtrip, Frische),
+#   (b) die Verdrahtung im Quelltext (Sprachwechsel hat keinen eigenen Lauf),
+#   (c) das ECHTE Fenster: -Selbsttest mit -PruefstandDatei dreht die
+#       Oeffnungs-Sequenz von Hand und macht Karte, Stand-Zeitpunkt und das
+#       Ausbleiben der Pruefung messbar — ohne den echten Stand dieser
+#       Maschine anzufassen.
+if (Test-Path $Gui) {
+    $guiText14c = Get-Content $Gui -Raw
+
+    # (b) Verdrahtung: Der Sprachwechsel-Neustart traegt den Schalter (genau
+    #     einmal; der Selbst-Update-Neustart bleibt ohne ihn), die Oeffnung
+    #     ruft die Pruefstand-Karte vor der Lauf-Karte, und die 24-h-Grenze
+    #     steht als benannte Konstante da, nicht als Zahl im Nirgendwo.
+    $mitSchalter14c = ([regex]::Matches($guiText14c, 'Starte-FensterNeu -OhneAutoPruefung')).Count
+    # Nur echte Aufrufe zaehlen (eingerueckte Zeilen): Definition und
+    # Kommentare erwaehnen den Namen ebenfalls.
+    $aufrufe14c     = ([regex]::Matches($guiText14c, '(?m)^\s*Starte-FensterNeu\b')).Count
+    if ($mitSchalter14c -eq 1 -and $aufrufe14c -eq 2) {
+        Melde 'ok' "Sprachwechsel-Neustart traegt -OhneAutoPruefung (1 von 2 Aufrufen; Selbst-Update ohne)"
+    } else {
+        Schlecht "Sprachwechsel-Neustart falsch verdrahtet: $mitSchalter14c x mit Schalter, $aufrufe14c Aufrufe gesamt"
+    }
+    if ($guiText14c -match 'Zeige-LetztePruefung; if \(-not \(Zeige-PruefstandKarte\)\) \{ Zeige-LetztenLaufKarte \}') {
+        Melde 'ok' 'Oeffnung zeigt zuerst den gecachten Pruefstand, erst ohne ihn die Karte des stillen Laufs'
+    } else {
+        Schlecht 'Oeffnung ruft die Pruefstand-Karte nicht vor der Lauf-Karte auf'
+    }
+    if ($guiText14c -match '\$PruefstandMaxStunden = 24') {
+        Melde 'ok' 'Oeffnungs-Grenze steht als benannte Konstante ($PruefstandMaxStunden = 24)'
+    } else {
+        Schlecht '$PruefstandMaxStunden fehlt im Fenster — die 24-h-Grenze waere Magie'
+    }
+
+    # (a) Reine Funktionen: Schreiben -> Lesen (Ergebnis, Sicherzahl,
+    #     Fehlertext) und die Frische in allen Lagen — frisch, alt, fehlend,
+    #     beschaedigt, altes Format ohne Ergebnis. Nur gegen Temp-Dateien.
+    $fnStand14c = Hole-Funktion $Gui @('Schreibe-Pruefstand', 'Lese-Pruefstand', 'Test-PruefstandFrisch')
+    if (-not $fnStand14c) {
+        Schlecht 'Pruefstand-Funktionen fehlen im Fenster (Schreibe-/Lese-/Test-PruefstandFrisch)'
+    } else {
+        $temp14c = Join-Path ([System.IO.Path]::GetTempPath()) ("um-stand-{0}" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $temp14c -Force | Out-Null
+        try {
+            $stand14c = Join-Path $temp14c 'pruefstand.json'
+            $alt14c = (Get-Date).AddHours(-25).ToString('yyyy-MM-dd HH:mm')
+            $block14c = [scriptblock]::Create($fnStand14c + @'
+
+$sea = @{ d = $args[0]; alt = $args[1] }
+$jetzt = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+$ergebnis = @()
+Schreibe-Pruefstand -Datei $sea.d -Gut:$true -Sicher 2
+$r = Lese-Pruefstand -Datei $sea.d
+$ergebnis += 'r1=' + $(if ($r -and $r.Gut -and $r.Sicher -eq 2 -and $r.FehlerText -eq '') { 'ok' } else { 'schlecht' })
+Schreibe-Pruefstand -Datei $sea.d -Gut:$false -Sicher 0 -FehlerText 'Testfehler: Rechte fehlen'
+$r2 = Lese-Pruefstand -Datei $sea.d
+$ergebnis += 'r2=' + $(if ($r2 -and (-not $r2.Gut) -and $r2.FehlerText -eq 'Testfehler: Rechte fehlen') { 'ok' } else { 'schlecht' })
+$ergebnis += 'frisch=' + (Test-PruefstandFrisch -Datei $sea.d -MaxStunden 24)
+@{ zeit = $sea.alt; gut = $true; sicher = 0; fehlertext = '' } | ConvertTo-Json -Compress | Set-Content -LiteralPath $sea.d -Encoding UTF8
+$ergebnis += 'alt24=' + (Test-PruefstandFrisch -Datei $sea.d -MaxStunden 24)
+Remove-Item -LiteralPath $sea.d -Force
+$ergebnis += 'weg=' + (Test-PruefstandFrisch -Datei $sea.d -MaxStunden 24)
+Set-Content -LiteralPath $sea.d -Value '{kaputt' -Encoding UTF8
+$ergebnis += 'kaputt=' + (Test-PruefstandFrisch -Datei $sea.d -MaxStunden 24)
+@{ zeit = $jetzt } | ConvertTo-Json -Compress | Set-Content -LiteralPath $sea.d -Encoding UTF8
+$r3 = Lese-Pruefstand -Datei $sea.d
+$ergebnis += 'altformat=' + $(if (-not $r3) { 'ok' } else { 'schlecht' }) + '/' + (Test-PruefstandFrisch -Datei $sea.d -MaxStunden 24)
+Schreibe-Pruefstand -Datei $sea.d -Gut:$true -Sicher 0
+$ergebnis += 'stunde=' + (Test-PruefstandFrisch -Datei $sea.d -MaxStunden 1)
+$ergebnis
+'@)
+            $wert14c = @{}
+            foreach ($z14c in (& $block14c $stand14c $alt14c)) {
+                $p14c = "$z14c" -split '=', 2
+                if ($p14c.Count -eq 2) { $wert14c[$p14c[0]] = $p14c[1] }
+            }
+            $standFalsch = @()
+            if ($wert14c['r1'] -ne 'ok')        { $standFalsch += "r1=$($wert14c['r1'])" }
+            if ($wert14c['r2'] -ne 'ok')        { $standFalsch += "r2=$($wert14c['r2'])" }
+            if ($wert14c['frisch'] -ne 'True')  { $standFalsch += "frisch=$($wert14c['frisch'])" }
+            if ($wert14c['alt24'] -ne 'False')  { $standFalsch += "alt24=$($wert14c['alt24'])" }
+            if ($wert14c['weg'] -ne 'False')    { $standFalsch += "weg=$($wert14c['weg'])" }
+            if ($wert14c['kaputt'] -ne 'False') { $standFalsch += "kaputt=$($wert14c['kaputt'])" }
+            if ($wert14c['altformat'] -ne 'ok/True') { $standFalsch += "altformat=$($wert14c['altformat'])" }
+            if ($wert14c['stunde'] -ne 'True')  { $standFalsch += "stunde=$($wert14c['stunde'])" }
+            if ($standFalsch) {
+                Schlecht "Pruefstand-Funktionen falsch: $($standFalsch -join ', ')"
+            } else {
+                Melde 'ok' 'Pruefstand: Roundtrip (Ergebnis, Sicherzahl, Fehlertext) und die 24-h-Frische in allen Lagen'
+            }
+        } finally {
+            Remove-Item -LiteralPath $temp14c -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # (a2) Die Oeffnungs-Pruefung selbst: frisch schweigt, alt/fehlend sieht
+    #      nach, der Sprachwechsel-Neustart (Schalter) schweigt immer. Der
+    #      Aufruf geht gegen einen Attrappen-Nachsehen, nichts läuft echt.
+    $fnAuto14c = Hole-Funktion $Gui @('Starte-AutoPruefung', 'Test-PruefstandFrisch')
+    if (-not $fnAuto14c) {
+        Schlecht 'Starte-AutoPruefung oder Test-PruefstandFrisch fehlt im Fenster'
+    } else {
+        $temp14d = Join-Path ([System.IO.Path]::GetTempPath()) ("um-auto-{0}" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $temp14d -Force | Out-Null
+        try {
+            $stand14d = Join-Path $temp14d 'pruefstand.json'
+            # Der Block DEFINIERT den Attrappen-Nachsehen und die Oeffnungs-
+            # pruefung und RUFT sie danach — definieren allein wuerde nichts
+            # messen (der erste Anlauf fiel genau darauf herein).
+            $blockAuto14c = [scriptblock]::Create(@'
+function Starte-Nachsehen { $global:um14Nachgesehen += 1 }
+'@ + "`n" + $fnAuto14c + @'
+
+Starte-AutoPruefung
+'@)
+            # Die Skript-Variablen, die das Fenster mitbringt: hierAttrappen,
+            # damit der Extrakt unter StrictMode laeuft wie im Fenster.
+            $Lauf = @{ ps = $null; rs = $null; kind = 0; begonnen = $null; art = '' }
+            $Takt = [pscustomobject]@{ IsEnabled = $false }
+            $PruefstandDatei = $stand14d
+            $PruefstandMaxStunden = 24
+            $faelle14d = @(
+                @{ Name = 'frischer Stand'; Schalter = $false; Zeit = (Get-Date).ToString('yyyy-MM-dd HH:mm'); Soll = $false }
+                @{ Name = 'Stand vor 25 h'; Schalter = $false; Zeit = (Get-Date).AddHours(-25).ToString('yyyy-MM-dd HH:mm'); Soll = $true }
+                @{ Name = 'Stand vor 25 h, Sprachwechsel-Neustart'; Schalter = $true; Zeit = (Get-Date).AddHours(-25).ToString('yyyy-MM-dd HH:mm'); Soll = $false }
+                @{ Name = 'kein Stand'; Schalter = $false; Zeit = $null; Soll = $true }
+            )
+            $autoFalsch = @()
+            foreach ($f14d in $faelle14d) {
+                if ($f14d.Zeit) {
+                    @{ zeit = $f14d.Zeit; gut = $true; sicher = 0; fehlertext = '' } | ConvertTo-Json -Compress |
+                        Set-Content -LiteralPath $stand14d -Encoding UTF8
+                } else {
+                    Remove-Item -LiteralPath $stand14d -Force -ErrorAction SilentlyContinue
+                }
+                $OhneAutoPruefung = $f14d.Schalter
+                $global:um14Nachgesehen = 0
+                & $blockAuto14c
+                if ([bool]$global:um14Nachgesehen -ne $f14d.Soll) {
+                    $autoFalsch += "$($f14d.Name): nachgesehen=$global:um14Nachgesehen statt $($f14d.Soll)"
+                }
+            }
+            if ($autoFalsch) {
+                Schlecht "Oeffnungs-Pruefung greift falsch: $($autoFalsch -join '; ')"
+            } else {
+                Melde 'ok' 'Oeffnungs-Pruefung: frisch schweigt, alt/fehlend sieht nach, Sprachwechsel-Neustart schweigt immer'
+            }
+        } finally {
+            Remove-Variable -Name OhneAutoPruefung, Lauf, Takt, PruefstandDatei, PruefstandMaxStunden -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $temp14d -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # (c) Das ECHTE Fenster: -Selbsttest mit -PruefstandDatei laesst die
+    #     Oeffnungs-Sequenz gegen einen frischen Attrappen-Stand laufen und
+    #     meldet Karte, Stand-Zeitpunkt und das Ausbleiben der Pruefung.
+    if ($GuiParstSauber) {
+        foreach ($code14c in @('de', 'en')) {
+            $temp14e = Join-Path ([System.IO.Path]::GetTempPath()) ("um-oeffnet-{0}-{1}" -f $code14c, [guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Path $temp14e -Force | Out-Null
+            try {
+                $stand14e = Join-Path $temp14e 'pruefstand.json'
+                $zeit14e = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+                @{ zeit = $zeit14e; gut = $true; sicher = 2; fehlertext = '' } | ConvertTo-Json -Compress |
+                    Set-Content -LiteralPath $stand14e -Encoding UTF8
+                $r14e = Rufe-Gui -GuiArgumente @('-File', $Gui, '-Selbsttest', '-Sprache', $code14c, '-PruefstandDatei', $stand14e)
+                $karte14e = (($r14e.Aus | Where-Object { "$_" -like 'Karte:*' }) -join '').Trim()
+                $standZeile14e = (($r14e.Aus | Where-Object { "$_" -like 'Karte-Zeit:*' }) -join '').Trim()
+                $satz14e = if ($code14c -eq 'de') { 'Nachgesehen. Nichts verändert; 2 Sicherheitsupdates offen.' } else { 'Checked. Nothing changed; 2 security updates pending.' }
+                $vorspann14e = if ($code14c -eq 'de') { 'Stand: ' } else { 'As of: ' }
+                $datum14e = [datetime]::ParseExact($zeit14e, 'yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture).ToString('dd.MM.yyyy, HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+                if ($r14e.Code -eq 0 -and $karte14e -like "*$satz14e" -and $standZeile14e -like "*$vorspann14e$datum14e") {
+                    Melde 'ok' "Oeffnung ($code14c): gecachte Karte mit Stand-Zeitpunkt ($standZeile14e), Pruefung blieb aus"
+                } else {
+                    Schlecht "Oeffnung ($code14c) falsch: Code=$($r14e.Code) Karte='$karte14e' Stand='$standZeile14e'"
+                }
+            } finally {
+                Remove-Item -LiteralPath $temp14e -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
 }
 
 # ── 15. Intel DSA: Port-Fallback, Scan-Parsen, Install-Buchhaltung ───────────
