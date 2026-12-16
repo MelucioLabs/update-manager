@@ -88,7 +88,7 @@ param(
 # (.github/workflows/release.yml) bricht ab, wenn der Tag v<Version> nicht zu
 # BEIDEN Konstanten passt; das Setup bekommt sie von dort. Grundlage fuer das
 # spaetere Selbst-Update (SELBST-UPDATE.md).
-$UpdaterVersion = '3.3.21'
+$UpdaterVersion = '3.3.22'
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -795,18 +795,6 @@ $xamlText = @'
       </StackPanel>
     </Grid>
 
-    <!-- Einmaliger Hinweis beim Start (Leiti-Auftrag 13.12.2026, Punkt 2):
-         schwebt ueber dem Inhalt, verschwindet von selbst, ein Klick macht
-         ihn sofort weg. Er kommt EINMAL je Fassung (gemeldet im Zustand),
-         der Banner oben bleibt davon unberuehrt stehen. Als letztes Kind
-         gezeichnet, damit er ueber allem liegt. -->
-    <Border x:Name="ToastNeueFassung" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top"
-            Margin="0,12,0,0" CornerRadius="10" Padding="18,10" Visibility="Collapsed"
-            Background="{StaticResource Karte}" BorderBrush="{StaticResource Akzent}"
-            BorderThickness="2" Cursor="Hand" ToolTip="__T_toast_weg__">
-      <TextBlock x:Name="TxtToastNeueFassung" FontSize="13" FontWeight="SemiBold"
-                 Foreground="{StaticResource Schrift}"/>
-    </Border>
   </Grid>
 </Window>
 '@
@@ -953,7 +941,7 @@ foreach ($name in @('TxtHardware','TxtLetzterLauf','LinkMelucio','ChkWinget','Ch
                     'LiveRahmen','TxtLive','TxtHinweisBereit','PanelQuellenErgebnis','BtnLaufDetails','TxtBtnLaufDetails','Fortschritt','TxtStatus','TxtZeit','TxtAufgabe','BtnZeit',
                     'BtnProtokoll','BtnSchliessen','BtnPruefen','BtnStart',
                     'ZeileNeueFassung','TxtNeueFassung','LinkNeueFassung','TxtLinkSeite','LinkUpdateSeite',
-                    'BtnNeueFassung','BtnFassungSpaeter','BannerNeueFassung','ToastNeueFassung','TxtToastNeueFassung',
+                    'BtnNeueFassung','BtnFassungSpaeter','BannerNeueFassung',
                     'PanelEinstellungen','KarteErgebnis','StreifenErgebnis','TxtZahl','TxtErgebnis','TxtErgebnisZeit','PanelDetails',
                     'TxtIconErgebnis','KachelEinstellungen','KachelVerlauf','TxtBtnFilterFehler',
                     'BtnFilterAlles','BtnFilterFehler',
@@ -1839,7 +1827,11 @@ $E.ChkIntelAuto.Add_Click({ Speichere-GuiEinstellungen })
 $E.ChkSelbstPruefen.Add_Click({
     Speichere-GuiEinstellungen
     if (-not $E.ChkSelbstPruefen.IsChecked) {
-        Zeige-SelbstUpdateStatus -Schalter @{ Pruefen = $false } -Zustand $null
+        # Der letzte gemerkte Stand bleibt lesbar (3.3.22, David): der
+        # Schalter sagt nur, dass nicht mehr von selbst gefragt wird — der
+        # Stand aus dem Zustand zeigt weiter, statt nichts (Frueher stand
+        # hier -Zustand $null und der Zeitpunkt fiel weg).
+        Zeige-SelbstUpdateStatus -Schalter @{ Pruefen = $false } -Zustand (Lies-SelbstUpdateZustand $SelbstUpdateZustand)
     } else {
         # Manueller Klick prueft TROTZ Drossel (Leiti-Auftrag 13.12.2026,
         # Punkt 3): Der Schalter sagt, was VON SELBST passiert, nicht was ein
@@ -2572,8 +2564,10 @@ function Setze-Quellenzeilen {
 #  Neue Fassung (SELBST-UPDATE.md)
 # ---------------------------------------------------------------------------
 $script:NeueFassung = $null
+# "Später"-Marke NUR für die laufende Sitzung (3.3.22): nie wieder dauerhaft
+# im Zustand — die alte Dauer-Marke hielt den Banner fuer immer unten.
+$script:AusgeblendetSitzung = ''
 $SUStatus = @{ Bestaetigt = $false }
-$script:ToastTakt = $null
 
 function Format-FassungDatum {
     # Release-Datum lesbar: de dd.MM.yyyy, en yyyy-MM-dd.
@@ -2586,11 +2580,14 @@ function Zeige-NeueFassung {
     <# Banner statt Textzeile (Leiti-Auftrag 13.12.2026, Punkt 2): Eine neue
        Fassung darf nicht zwischen den Kopfzeilen untergehen. Der Banner
        steht ganz oben, in der Marken-Farbe, mit Fassung, Datum und dem Weg
-       zum Installieren; die Bestaetigungslogik bleibt beim Knopf. #>
+       zum Installieren; die Bestaetigungslogik bleibt beim Knopf.
+
+       "Später" (3.3.22, David): die Marke gilt nur für die laufende Sitzung
+       ($script:AusgeblendetSitzung), nicht mehr dauerhaft im Zustand. Der
+       alte dauerhafte Eintrag hat den Hinweis für immer weggehalten — auch
+       nach Schalter-Wechsel und Neustart (Davids Meldung 16.12.2026). #>
     param($Fassung, $Schalter)
-    $zustand = Lies-SelbstUpdateZustand $SelbstUpdateZustand
-    $aus = if ($zustand -and $zustand.PSObject.Properties['ausgeblendet']) { "$($zustand.ausgeblendet)" } else { '' }
-    if ($aus -and $aus -eq $Fassung.Tag) { return }     # "Später" gilt für diese Fassung
+    if ($script:AusgeblendetSitzung -and $script:AusgeblendetSitzung -eq $Fassung.Tag) { return }
     $script:NeueFassung = $Fassung
     $E.TxtNeueFassung.Text = if ($Fassung.Datum) {
         ($T['fassung_banner_format'] -f $Fassung.Version, (Format-FassungDatum $Fassung.Datum))
@@ -2602,36 +2599,6 @@ function Zeige-NeueFassung {
     $E.TxtLinkSeite.Visibility   = if ($Schalter.Installieren) { 'Collapsed' } else { 'Visible' }
     $E.BannerNeueFassung.Visibility = 'Visible'
     $E.TxtSelbstUpdate.Visibility = 'Collapsed'
-    Zeige-FassungMeldung $Fassung $zustand
-}
-
-function Zeige-FassungMeldung {
-    <# Einmaliger Hinweis beim Start (Leiti-Auftrag 13.12.2026, Punkt 2):
-       Der Toast poppt GENAU EINMAL je Fassung (gemeldet im Zustand), auch
-       wenn der Banner aus dem Cache schon stand, und verschwindet von
-       selbst. Kein Nachpoppen: der Banner oben bleibt bis installiert. #>
-    param($Fassung, $Zustand)
-    $gemeldet = if ($Zustand -and $Zustand.PSObject.Properties['gemeldet']) { "$($Zustand.gemeldet)" } else { '' }
-    if ($gemeldet -eq $Fassung.Tag) { return }
-    $aus = if ($Zustand -and $Zustand.PSObject.Properties['ausgeblendet']) { "$($Zustand.ausgeblendet)" } else { '' }
-    $stempel = if ($Zustand -and $Zustand.PSObject.Properties['geprueft']) { "$($Zustand.geprueft)" } else { '' }
-    Schreibe-SelbstUpdateZustand $SelbstUpdateZustand $Fassung $aus $Fassung.Tag $stempel
-    $E.TxtToastNeueFassung.Text = ($T['fassung_verfuegbar_format'] -f $Fassung.Version)
-    $E.ToastNeueFassung.Visibility = 'Visible'
-    if ($script:ToastTakt) { $script:ToastTakt.Stop() }
-    $script:ToastTakt = New-Object System.Windows.Threading.DispatcherTimer
-    $script:ToastTakt.Interval = [TimeSpan]::FromSeconds(8)
-    # Kein GetNewClosure (siehe Ende-NebenherLaden): schlichter Tick, der
-    # nur die Skript-Funktion ruft.
-    $script:ToastTakt.Add_Tick({ Verstecke-Toast })
-    $script:ToastTakt.Start()
-}
-
-function Verstecke-Toast {
-    # Einmal-Takt des Toasts: einmal Stoppen, Toast weg. Eigene Skript-Funktion,
-    # damit der Tick ohne GetNewClosure auskommt (siehe Ende-NebenherLaden).
-    if ($script:ToastTakt) { $script:ToastTakt.Stop() }
-    $E.ToastNeueFassung.Visibility = 'Collapsed'
 }
 
 # Beim Oeffnen IMMER nachsehen (Leiti-Auftrag 13.12.2026, Punkt 1): Die
@@ -2717,7 +2684,11 @@ function Ende-FassungsAbfrage {
         try {
             if ($f -and -not (Test-FassungNeuer $f.Tag $UpdaterVersion)) { $f = $null }
             $alt = Lies-SelbstUpdateZustand $SelbstUpdateZustand
-            $aus = if ($alt -and $alt.PSObject.Properties['ausgeblendet']) { "$($alt.ausgeblendet)" } else { '' }
+            # "ausgeblendet" ist seit 3.3.22 ausgetan (David): die Marke lebt
+            # nur noch in der Sitzung, der Zustand schreibt immer den leeren
+            # Text — ein alter Dauer-Eintrag wird damit beim naechsten Lauf
+            # ausgeraeumt, ohne dass er weiter blockiert.
+            $aus = ''
             # Eine aufgeraumte Netzantwort (kein Netz, Fehler) ist NICHT das
             # Ergebnis "kein Update": Schriebe man sie weg, ginge die gemerkte
             # Fassung verloren und geprueft staende auf "jetzt" - ein einzelner
@@ -2738,17 +2709,12 @@ function Ende-FassungsAbfrage {
 }
 
 $E.BtnFassungSpaeter.Add_Click({
-    if ($script:NeueFassung) {
-        $z = Lies-SelbstUpdateZustand $SelbstUpdateZustand
-        Schreibe-SelbstUpdateZustand $SelbstUpdateZustand (Lies-GemerkteFassung $z) $script:NeueFassung.Tag
-    }
+    # "Später" gilt nur für die laufende Sitzung (3.3.22, David): der Banner
+    # kehrt beim nächsten Fensterstart zurück, sobald die gemerkte Fassung
+    # neuer ist — kein dauerhafter Eintrag im Zustand mehr, der den Hinweis
+    # für immer weggehalten hat (Ursache von Davids Meldung 16.12.2026).
+    if ($script:NeueFassung) { $script:AusgeblendetSitzung = $script:NeueFassung.Tag }
     $E.BannerNeueFassung.Visibility = 'Collapsed'
-})
-
-# Klick auf den Toast: sofort weg (der Banner oben bleibt stehen).
-$E.ToastNeueFassung.Add_MouseLeftButtonUp({
-    if ($script:ToastTakt) { $script:ToastTakt.Stop() }
-    $E.ToastNeueFassung.Visibility = 'Collapsed'
 })
 
 foreach ($l in @($E.LinkNeueFassung, $E.LinkUpdateSeite)) {

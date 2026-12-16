@@ -180,7 +180,6 @@ $script:GuiTabelleDe = @{
     # Selbst-Update: Fassung und Installieren
     "fassung_verfuegbar_format" = "Version {0} ist verfügbar."
     "fassung_banner_format"  = "Neue Fassung verfügbar: Version {0} vom {1}"
-    "toast_weg"               = "Zum Wegklicken"
     "selbst_unsigniert_hinweis" = "Das Setup ist noch nicht signiert; Windows meldet evtl. einen unbekannten Herausgeber. Die Prüfsumme wird vor dem Start geprüft."
     "selbst_ja_installieren" = "Ja, installieren"
     "selbst_wird_geladen"    = "Wird geladen und installiert …"
@@ -340,7 +339,6 @@ $script:GuiTabelleEn = @{
     # Self update: release and install
     "fassung_verfuegbar_format" = "Version {0} is available."
     "fassung_banner_format"  = "New version available: version {0} ({1})"
-    "toast_weg"               = "Click to dismiss"
     "selbst_unsigniert_hinweis" = "The setup is not signed yet; Windows may report an unknown publisher. The checksum is verified before it starts."
     "selbst_ja_installieren" = "Yes, install"
     "selbst_wird_geladen"    = "Being downloaded and installed …"

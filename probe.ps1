@@ -2459,10 +2459,17 @@ if (Test-Path $Gui) {
     if ($guiText14d -match 'Test-HeuteSchonGefragt') {
         $verdrahtet14d += 'die alte 24-h-Grenze ist noch im Fenster verdrahtet'
     }
-    foreach ($element14d in @('BannerNeueFassung', 'ToastNeueFassung', 'TxtToastNeueFassung')) {
+    # 3.3.22 (David): der Toast ist weg, nur der Banner bleibt. Die Probe
+    #     verlangt den Banner und dafuer, dass keine Toast-Reste stehen.
+    foreach ($element14d in @('BannerNeueFassung')) {
         if ($guiText14d -notmatch ('x:Name="' + $element14d + '"') -or
             $guiText14d -notmatch ("'$element14d'")) {
             $verdrahtet14d += "Element $element14d fehlt im XAML oder in der Element-Liste"
+        }
+    }
+    foreach ($toastRest14d in @('ToastNeueFassung', 'TxtToastNeueFassung')) {
+        if ($guiText14d -match $toastRest14d) {
+            $verdrahtet14d += "der kleine Toast ($toastRest14d) steht noch da - Doppel-Hinweis beim Start"
         }
     }
     $modulText14d = if (Test-Path $SelbstUpdate) { Get-Content $SelbstUpdate -Raw } else { '' }
@@ -2470,7 +2477,7 @@ if (Test-Path $Gui) {
         $verdrahtet14d += 'die Drossel steht nicht als benannte Konstante (SU_MindestAbstandMinuten = 5) im Modul'
     }
     if ($verdrahtet14d) { foreach ($v14d in $verdrahtet14d) { Schlecht "Selbst-Update-Oeffnung: $v14d" } }
-    else { Melde 'ok' 'Selbst-Update-Oeffnung: Oeffnung, erzwungener Schalter-Klick, Drossel-Konstante, Banner und Toast verdrahtet' }
+    else { Melde 'ok' 'Selbst-Update-Oeffnung: Oeffnung, erzwungener Schalter-Klick, Drossel-Konstante und Banner verdrahtet, kein Toast mehr' }
 
     # (a) Entscheidung: Pruefe-Neue-Fassung mit Attrappen fuer Anzeige und
     #     Abfrage. Gezaehlt wird, welcher Weg genommen wurde - NICHT ins Netz.
@@ -2541,8 +2548,10 @@ if ($args[2]) { Pruefe-Neue-Fassung -Erzwungen } else { Pruefe-Neue-Fassung }
     }
 
     # (b) Banner-Zustaende mit den echten Anzeige-Funktionen gegen Attrappen
-    #     der Fenster-Elemente. DispatcherTimer braucht WPF-Basis (WindowsBase).
-    $fnZeige14d = Hole-Funktion $Gui @('Zeige-NeueFassung', 'Zeige-FassungMeldung', 'Format-FassungDatum')
+    #     der Fenster-Elemente. 3.3.22: ohne Toast, "Spaeter" nur fuer die
+    #     Sitzung. WindowsBase fuer den alten Takt nicht mehr noetig, schadet
+    #     aber nicht.
+    $fnZeige14d = Hole-Funktion $Gui @('Zeige-NeueFassung', 'Format-FassungDatum')
     $fnStatus14d = Hole-Funktion $Gui @('Zeige-SelbstUpdateStatus')
     if (-not $fnZeige14d -or -not $fnStatus14d) {
         Schlecht 'Zeige-NeueFassung oder Zeige-SelbstUpdateStatus fehlt im Fenster'
@@ -2572,35 +2581,31 @@ $E = @{
     TxtLinkSeite        = Neu-Element
     BannerNeueFassung   = Neu-Element
     TxtSelbstUpdate     = Neu-Element
-    ToastNeueFassung    = Neu-Element
-    TxtToastNeueFassung = Neu-Element
 }
 $script:NeueFassung = $null
-$script:ToastTakt = $null
+$script:AusgeblendetSitzung = ''
 $Sprache = 'de'
 $UpdaterVersion = '3.3.16'
 $T = Get-GuiSprachTabelle -Code 'de'
 $SelbstUpdateZustand = $args[0]
 '@ + "`n" + $fnZeige14d + "`n" + $fnStatus14d + @'
 
-# neu: Banner mit Fassung und Datum, Toast einmal, Knopf ohne installieren
+# neu: Banner mit Fassung und Datum, Knopf ohne installieren
 Zeige-NeueFassung $args[1] $args[2]
 $ergebnis = @()
 $ergebnis += 'banner=' + $E.BannerNeueFassung.Visibility
 $ergebnis += 'text=' + $E.TxtNeueFassung.Text
-$ergebnis += 'toast=' + $E.ToastNeueFassung.Visibility
-$ergebnis += 'toastText=' + $E.TxtToastNeueFassung.Text
 $ergebnis += 'knopf=' + $E.BtnNeueFassung.Visibility
 $ergebnis += 'seite=' + $E.TxtLinkSeite.Visibility
-# zweiter Aufruf: Toast NICHT noch einmal (gemeldet steht im Zustand)
-$E.ToastNeueFassung.Visibility = 'Collapsed'
-Zeige-NeueFassung $args[1] $args[2]
-$ergebnis += 'toastNochmal=' + $E.ToastNeueFassung.Visibility
-# "Spaeter" fuer diese Fassung: Banner bleibt weg
-Schreibe-SelbstUpdateZustand $args[0] $args[1] 'v3.3.17'
+# "Spaeter" fuer die laufende Sitzung: Banner bleibt in dieser Sitzung weg
+$script:AusgeblendetSitzung = 'v3.3.17'
 $E.BannerNeueFassung.Visibility = 'Collapsed'
 Zeige-NeueFassung $args[1] $args[2]
 $ergebnis += 'spaeter=' + $E.BannerNeueFassung.Visibility
+# Schalter-Wechsel / Neustart: neue Sitzung, Marke leer - Banner kehrt zurueck
+$script:AusgeblendetSitzung = ''
+Zeige-NeueFassung $args[1] $args[2]
+$ergebnis += 'spaeterZurueck=' + $E.BannerNeueFassung.Visibility
 # aktuell: Statuszeile sagt ist aktuell, Banner bleibt zu (der Banner
 # zaehlt als neue Fassung, die Statuszeile tritt zurueck - hier steht
 # keine mehr, deshalb vorher den Merker loeschen wie ohne Banner)
@@ -2615,7 +2620,6 @@ $ergebnis += 'aus=' + $E.TxtSelbstUpdate.Text
 # ganz ohne Stand: nur der Ausschalt-Hinweis
 Zeige-SelbstUpdateStatus -Schalter ([pscustomobject]@{ Pruefen = $false; Installieren = $false }) -Zustand $null
 $ergebnis += 'ausOhneStand=' + $E.TxtSelbstUpdate.Text
-if ($script:ToastTakt) { $script:ToastTakt.Stop() }
 $ergebnis
 '@)
             # Zustand frisch anlegen, damit der Stand-Zeitpunkt lesbar ist.
@@ -2628,15 +2632,14 @@ $ergebnis
             $anzFalsch = @()
             if ($werte14g['banner'] -ne 'Visible') { $anzFalsch += "banner=$($werte14g['banner'])" }
             if ($werte14g['text'] -notmatch '3\.3\.17' -or $werte14g['text'] -notmatch '01\.12\.2026') { $anzFalsch += "text='$($werte14g['text'])'" }
-            if ($werte14g['toast'] -ne 'Visible' -or $werte14g['toastText'] -notmatch '3\.3\.17') { $anzFalsch += "toast=$($werte14g['toast'])/$($werte14g['toastText'])" }
-            if ($werte14g['toastNochmal'] -ne 'Collapsed') { $anzFalsch += "toastNochmal=$($werte14g['toastNochmal'])" }
             if ($werte14g['knopf'] -ne 'Collapsed' -or $werte14g['seite'] -ne 'Visible') { $anzFalsch += "knopf/seite=$($werte14g['knopf'])/$($werte14g['seite'])" }
             if ($werte14g['spaeter'] -ne 'Collapsed') { $anzFalsch += "spaeter=$($werte14g['spaeter'])" }
+            if ($werte14g['spaeterZurueck'] -ne 'Visible') { $anzFalsch += "spaeterZurueck=$($werte14g['spaeterZurueck'])" }
             if ($werte14g['aktuell'] -notmatch 'ist aktuell' -or $werte14g['aktuellSichtbar'] -ne 'Visible') { $anzFalsch += "aktuell='$($werte14g['aktuell'])'/$($werte14g['aktuellSichtbar'])" }
             if ($werte14g['aus'] -notmatch 'ausgeschaltet' -or $werte14g['aus'] -notmatch 'ist aktuell') { $anzFalsch += "aus='$($werte14g['aus'])'" }
             if ($werte14g['ausOhneStand'] -notmatch 'ausgeschaltet' -or $werte14g['ausOhneStand'] -match 'ist aktuell') { $anzFalsch += "ausOhneStand='$($werte14g['ausOhneStand'])'" }
             if ($anzFalsch) { foreach ($a14g in $anzFalsch) { Schlecht "Banner-Zustand falsch: $a14g" } }
-            else { Melde 'ok' 'Banner-Zustaende: neu (Banner mit Datum, Toast einmal), Spaeter, aktuell, aus (mit und ohne Stand)' }
+            else { Melde 'ok' 'Banner-Zustaende: neu (Banner mit Datum), Spaeter nur fuer die Sitzung, zurueck nach Schalter-Wechsel, aktuell, aus (mit und ohne Stand)' }
         } finally {
             Remove-Item -LiteralPath $temp14g -Recurse -Force -ErrorAction SilentlyContinue
         }
@@ -2836,6 +2839,68 @@ if (Test-Path $Gui) {
     } else {
         if ($zeitgrenze5k -lt 1) { Schlecht 'Zeitgrenze fehlt - haengender Kern blockiert weiter ohne Waechter' }
         if ($streamsLesen5k -lt 2) { Schlecht "Streams.Error wird nur in $streamsLesen5k Catches gelesen - Diagnose-Luecke offen" }
+    }
+}
+
+# ── 5l. 3.3.22 (David, 16.12.2026): ein Hinweis, der wiederkehrt ────────────
+# Gegen Attrappen, nach dem Muster von 5j/5k: geprueft wird der Wortlaut der
+# Dateien. (1) Der kleine Toast ist weg, der Banner bleibt der einzige
+# Hinweis. (2) Die "Spaeter"-Marke lebt nur in der Sitzung - der alte
+# dauerhafte Eintrag im Zustand hat den Hinweis nach Schalter-Wechsel und
+# Neustart fuer immer weggehalten (Davids Meldung). (3) Der Schalter aus
+# lasst den letzten gemerkten Stand lesbar (kein -Zustand $null mehr).
+if (Test-Path $Gui) {
+    $guiText5l = Get-Content $Gui -Raw
+
+    # (1) Toast weg, Banner da: kein Toast-Name, kein Takt, keine Meldungs-
+    #     Funktion mehr - sonst plopt der Doppel-Hinweis beim Start wieder.
+    $toastReste5l = @('ToastNeueFassung', 'TxtToastNeueFassung', 'ToastTakt', 'Zeige-FassungMeldung', 'Verstecke-Toast') |
+        Where-Object { $guiText5l -match [regex]::Escape($_) }
+    if (-not $toastReste5l -and $guiText5l -match 'x:Name="BannerNeueFassung"') {
+        Melde 'ok' 'Doppel-Hinweis aus: nur der Banner bleibt, das kleine Feld ist weg'
+    } else {
+        if ($toastReste5l) { Schlecht "Toast-Reste im GUI: $($toastReste5l -join ', ')" }
+        if (-not ($guiText5l -match 'x:Name="BannerNeueFassung"')) { Schlecht 'BannerNeueFassung fehlt im XAML - gar kein Hinweis mehr' }
+    }
+    # Textschluessel des Toasts in BEIDEN Tabellen weg.
+    $toastSchluessel5l = ([regex]::Matches((Get-Content $Sprach -Raw -Encoding UTF8), '"toast_weg"')).Count
+    if ($toastSchluessel5l -eq 0) {
+        Melde 'ok' 'Textschluessel des Toasts aus beiden Sprachtabellen entfernt'
+    } else {
+        Schlecht "toast_weg steht noch $toastSchluessel5l-mal in gui-sprache.ps1"
+    }
+
+    # (2) Spaeter nur fuer die Sitzung: die Anzeige prueft die Sitzungsmarke,
+    #     der Zustand bekommt sie nicht mehr, der Schreibpfad raeumt alte
+    #     Dauer-Eintraege weg.
+    $fnZeige5l = Hole-Funktion $Gui @('Zeige-NeueFassung')
+    if ($fnZeige5l -and $fnZeige5l -match 'AusgeblendetSitzung' -and $fnZeige5l -notmatch "Properties\['ausgeblendet'\]") {
+        Melde 'ok' 'Hinweis kehrt zurueck: Zeige-NeueFassung prueft die Sitzungsmarke, nicht den dauerhaften Zustand'
+    } else {
+        Schlecht 'Zeige-NeueFassung liest noch die Dauer-Marke aus dem Zustand - Hinweis bleibt nach Schalter-Wechsel weg'
+    }
+    $spaeterSitzung5l = $guiText5l -match '\$script:AusgeblendetSitzung\s*=\s*\$script:NeueFassung\.Tag'
+    $spaeterStaat5l = $guiText5l -match 'Schreibe-SelbstUpdateZustand[^\r\n]*\$script:NeueFassung\.Tag'
+    if ($spaeterSitzung5l -and -not $spaeterStaat5l) {
+        Melde 'ok' 'Spaeter blendet nur die laufende Sitzung aus; der Zustand traegt keine Dauer-Marke mehr'
+    } else {
+        if (-not $spaeterSitzung5l) { Schlecht 'Spaeter-Knopf setzt keine Sitzungsmarke' }
+        if ($spaeterStaat5l) { Schlecht 'Spaeter-Knopf schreibt noch die Dauer-Marke in den Zustand' }
+    }
+    $stempelLeer5l = Hole-Funktion $Gui @('Ende-FassungsAbfrage')
+    if ($stempelLeer5l -and $stempelLeer5l -match '\$aus\s*=\s*''''') {
+        Melde 'ok' 'Prueflauf raeumt alte Dauer-Eintraege weg (ausgeblendet wird leer geschrieben)'
+    } else {
+        Schlecht 'Ende-FassungsAbfrage schreibt die alte Dauer-Marke weiter'
+    }
+
+    # (3) Schalter aus: der letzte Stand bleibt lesbar - der Handler uebergibt
+    #     den echten Zustand, nicht $null.
+    $ausZustand5l = [regex]::Matches($guiText5l, 'Zeige-SelbstUpdateStatus -Schalter \@{ Pruefen = \$false } -Zustand \$null').Count
+    if ($ausZustand5l -eq 0) {
+        Melde 'ok' 'Schalter aus zeigt den letzten gemerkten Stand weiter'
+    } else {
+        Schlecht "Schalter-aus-Zweig wirft den letzten Stand weg ($ausZustand5l Stelle(n) mit -Zustand `$null)"
     }
 }
 
