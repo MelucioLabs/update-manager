@@ -2766,6 +2766,79 @@ $quelle15 = ''
         }
     }
 
+# ── 5k. 3.3.21 (David, 16.12.2026): die vier Punkte am Quelltext ────────────
+# Gegen Attrappen: geprueft wird der Wortlaut der Dateien, nicht das Laufen
+# des Fensters. (1) Klemme-FensterAnArbeitsfeld existiert genau einmal und
+# wird beim Aufbau UND bei Aufloesungs-Aenderung gerufen. (2) Verlauf-Eintraege
+# mit 2 px Abstand in beiden Absaetzen, Tageskoepfe unveraendert. (3)
+# Starte-Nachsehen im Fuehre-Sicher-Aus-Netz. (4) Zeitgrenzen-Waechter und
+# Streams.Error-Mitlesen in den Catches.
+if (Test-Path $Gui) {
+    $guiText5k = Get-Content $Gui -Raw
+
+    # (1) Fenster an Arbeitsflaeche: Klemmfunktion genau einmal, gerufen beim
+    #     Aufbau und vom Waechter der StaticPropertyChanged-Kette.
+    #     NIEDRIG 3 (Leiti, Pruefrunde 2): GEZAEHLT werden nur ECHTE Rufe,
+    #     nicht die Funktionsdefinition - der Regex ohne das Wort
+    #     'function ' trifft die Rufstellen allein, und es werden ZWEI
+    #     verlangt (Aufbau UND WorkArea-Waechter). Zählt man die
+    #     Definition mit (der alte Regex), besteht der Attrappen-Fall
+    #     schon mit Definition plus EINEM echten Ruf - die Probe würde
+    #     grün, wo keine zwei Rufe stehen.
+    $klemm5k = [regex]::Matches($guiText5k, 'function Klemme-FensterAnArbeitsfeld').Count
+    $klemmRufe5k = [regex]::Matches($guiText5k, '(?<!function )Klemme-FensterAnArbeitsfeld').Count
+    $waechter5k = $guiText5k -match 'add_StaticPropertyChanged'
+    if ($klemm5k -eq 1 -and $klemmRufe5k -ge 2 -and $waechter5k) {        Melde 'ok' 'Fenster folgt der Arbeitsflaeche: Klemmfunktion einmal definiert, gerufen beim Aufbau und beim WorkArea-Wechsel'
+    } else {
+        if ($klemm5k -ne 1) { Schlecht "Klemme-FensterAnArbeitsfeld steht $klemm5k-mal statt einmal (Doppel-Fassungen laufen auseinander)" }
+        if ($klemmRufe5k -lt 2) { Schlecht 'Klemme-FensterAnArbeitsfeld wird nicht beim Aufbau UND vom WorkArea-Waechter gerufen' }
+        if (-not $waechter5k) { Schlecht 'kein Waechter auf SystemParameters.StaticPropertyChanged - Aufloesungs-Aenderung zieht nicht nach' }
+    }
+
+    # (2) Verlauf-Typografie: Eintraege 2 px, Sitzungszeilen 2 px, Tageskoepfe
+    #     bleiben 12/4 - und die Monoschrift nur im Lauf-Details-Feld.
+    #     Der Funktionsumfang zaehlt (Hole-Funktion), nicht der gierige Text
+    #     bis zur naechsten 'Cascadia Mono'-Stelle weit ausserhalb: Die
+    #     Zeitschrift der Protokoll-Eintraege (Zeige-ProtokollAnsicht, $mono)
+    #     ist die VORGEGEBENE Monoschrift der Protokoll-Ansicht und gehoert
+    #     NICHT zur Sitzungszeile - sonst meldet die Probe einen Fund, der
+    #     keiner ist (Probe-Fehler, nicht GUI-Fehler).
+    $abstandEintrag5k = [regex]::Matches($guiText5k, 'Thickness\(0, 2, 0, 2\)').Count
+    $abstandAlt5k = [regex]::Matches($guiText5k, 'Thickness\(0, 1, 0, 1\)').Count
+    $fnSitzZeile5k = Hole-Funktion $Gui @('Neue-SitzZeile')
+    $monoImVerlauf5k = if ($fnSitzZeile5k) { $fnSitzZeile5k -match 'Cascadia Mono|Consolas' } else { $false }
+    if ($abstandEintrag5k -ge 2 -and $abstandAlt5k -eq 0) {
+        Melde 'ok' 'Verlauf-Abstaende: Eintraege und Sitzungszeilen stehen mit 2 px, keine 1 px-Zeile mehr'
+    } else {
+        if ($abstandEintrag5k -lt 2) { Schlecht "Verlauf-Eintraege kleben: nur $abstandEintrag5k Absaetze mit 2 px" }
+        if ($abstandAlt5k -gt 0) { Schlecht "alte 1 px-Abstaende noch da ($abstandAlt5k Stellen)" }
+    }
+    if (-not $monoImVerlauf5k) {
+        Melde 'ok' 'Monoschrift bleibt auf Lauf-Details und zeichentreue Ausgaben beschraenkt, der Verlauf liest sich wie die Oberflaeche'
+    } else {
+        Schlecht 'Neue-SitzZeile setzt noch Monospace im Verlauf'
+    }
+
+    # (3) Netz um das Nachsehen: Starte-Nachsehen ruft Fuehre-Sicher-Aus.
+    $fnNachsehen5k = Hole-Funktion $Gui @('Starte-Nachsehen')
+    if ($fnNachsehen5k -and $fnNachsehen5k -match 'Fuehre-Sicher-Aus -Was') {
+        Melde 'ok' 'Nachsehen steht im Netz: scheitert der Start, gibt Fuehre-Sicher-Aus die Klicksperre frei'
+    } else {
+        Schlecht 'Starte-Nachsehen ohne Fuehre-Sicher-Aus-Netz - Klicksperre kann ewig bleiben (Prueferfund GUI:2690)'
+    }
+
+    # (4) Waechter und Diagnose: Zeitgrenze als Konstante mit Kommentar, die
+    #     Catches lesen Streams.Error und schreiben den Fehlertext weiter.
+    $zeitgrenze5k = [regex]::Matches($guiText5k, '\$ZeitgrenzeMinuten\s*=\s*\d+').Count
+    $streamsLesen5k = ([regex]::Matches($guiText5k, '\$n\.Ps\.Streams\.Error')).Count
+    if ($zeitgrenze5k -ge 1 -and $streamsLesen5k -ge 2) {
+        Melde 'ok' "Waechter steht: Zeitgrenze $zeitgrenze5k-mal als Konstante, $streamsLesen5k Catches lesen Streams.Error mit"
+    } else {
+        if ($zeitgrenze5k -lt 1) { Schlecht 'Zeitgrenze fehlt - haengender Kern blockiert weiter ohne Waechter' }
+        if ($streamsLesen5k -lt 2) { Schlecht "Streams.Error wird nur in $streamsLesen5k Catches gelesen - Diagnose-Luecke offen" }
+    }
+}
+
 Write-Host ""
 if ($Fehler.Count -eq 0) {
     Write-Host "Alles gruen ($($Zeilen.Count) Pruefungen)." -ForegroundColor Green

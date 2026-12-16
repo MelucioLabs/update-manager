@@ -88,7 +88,7 @@ param(
 # (.github/workflows/release.yml) bricht ab, wenn der Tag v<Version> nicht zu
 # BEIDEN Konstanten passt; das Setup bekommt sie von dort. Grundlage fuer das
 # spaetere Selbst-Update (SELBST-UPDATE.md).
-$UpdaterVersion = '3.3.20'
+$UpdaterVersion = '3.3.21'
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -900,22 +900,39 @@ if ($xamlText -match '__[A-Z]+__') {
 
 $fenster = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 
-# Responsive height (Chip 49, David, 25.11.2026): the window fits the WORK
-# AREA, not a fixed value. On small laptops (landscape, 720p and below) the
-# fixed 800 px pushed the button row below the screen edge. The clamp is
-# relative to the actual work area (SystemParameters.WorkArea) - smaller
-# window on a smaller screen, never larger than before. The content runs in
-# a ScrollViewer with the button row OUTSIDE of it, so with less height the
-# middle scrolls and the buttons stay visible.
-$arbeitsfeld = [System.Windows.SystemParameters]::WorkArea
-# Reserve for title bar and window frame; never below 480, the button row
-# plus one result card must still fit.
-$nutzHoehe = [Math]::Max(480.0, $arbeitsfeld.Height - 40)
-if ([double]$fenster.Height -gt $nutzHoehe) { $fenster.Height = $nutzHoehe }
-$fenster.MaxHeight = $nutzHoehe
-$fenster.MinHeight = [Math]::Min(640.0, $nutzHoehe)
-$nutzBreite = [double]$arbeitsfeld.Width
-if ([double]$fenster.Width -gt $nutzBreite) { $fenster.Width = $nutzBreite }
+# Responsive Groesse (3.3.21, Punkt 1): Das Fenster passt sich der
+# ARBEITSFLAECHE an, nicht einer festen Zahl. Die Klemm-Logik steht hier
+# EINMAL und wird beim Aufbau UND bei einer Aufloesungs-Aenderung des
+# geoeffneten Fensters (Waechter weiter unten) gleich gebraucht — zwei
+# Fassungen desselben Blocks liefen auseinander, siehe Starte-Kette.
+# Reserve fuer Titelzeile und Fensterrahmen; nie unter 480, Knopfreihe plus
+# eine Ergebniskarte muessen weiterhin hineinpassen.
+function Klemme-FensterAnArbeitsfeld {
+    $arbeitsfeld = [System.Windows.SystemParameters]::WorkArea
+    # Reserve for title bar and window frame; never below 480, the button row
+    # plus one result card must still fit.
+    $nutzHoehe = [Math]::Max(480.0, $arbeitsfeld.Height - 40)
+    if ([double]$fenster.Height -gt $nutzHoehe) { $fenster.Height = $nutzHoehe }
+    $fenster.MaxHeight = $nutzHoehe
+    $fenster.MinHeight = [Math]::Min(640.0, $nutzHoehe)
+    $nutzBreite = [double]$arbeitsfeld.Width
+    if ([double]$fenster.Width -gt $nutzBreite) { $fenster.Width = $nutzBreite }
+}
+Klemme-FensterAnArbeitsfeld
+
+# Aufloesungs-Aenderung sanft nachziehen (3.3.21, Punkt 1): Ist das Fenster
+# schon offen und Windows aendert die Arbeitsflaeche (Aufloesung, Andocken,
+# Taskleiste), wird NICHT neu gebaut, sondern nur NEU GEKLEMMT - derselbe
+# Aufruf wie beim Aufbau, sanft ueber den Dispatcher, ohne dass etwas
+# springt oder die laufende Anzeige verlorengeht. Kein Umbau des Inhalts.
+[System.Windows.SystemParameters]::add_StaticPropertyChanged({
+    param($absender, $ereignis)
+    if ($ereignis.PropertyName -ne 'WorkArea') { return }
+    try {
+        $fenster.Dispatcher.Invoke([action]{ Klemme-FensterAnArbeitsfeld },
+            [System.Windows.Threading.DispatcherPriority]::Background)
+    } catch { }
+})
 
 # Eigenes Symbol: das Setup legt assets\icon.ico als logo.ico neben dieses
 # Skript; im Repo-Fall (ohne Setup) liegt die .ico unter assets\icon.ico.
@@ -1250,8 +1267,107 @@ function Starte-Kette {
             # die Oberflaeche wartet endlos (klassische Pipe-Sackgasse).
             # So macht es Starte-Still in probe.ps1 seit je.
             $fehlerFertig = $prozess.StandardError.ReadToEndAsync()
-            while (-not $prozess.StandardOutput.EndOfStream) {
-                $Warteschlange.Enqueue($prozess.StandardOutput.ReadLine())
+
+            # Zeitgrenzen-Waechter (3.3.21, Punkt 4, Konstante mit Kommentar):
+            # Haengt der Kern - keine neue Ausgabe UND kein Prozess-Ende -
+            # blockierte das native ReadLine ewig: keine Marke, keine
+            # Sperren-Freigabe, kein Protokoll-Eintrag. Der Waechter bricht
+            # nach $ZeitgrenzeMinuten ohne Fortschritt ab: Prozessbaum
+            # toeten, Marke mit -1 schreiben, klare Meldung in die
+            # Warteschlange (sie landet im Protokoll und im Fenster).
+            # WICHTIG: Eine Zeitgrenze ist KEIN Fehler des Laufs - die Marke
+            # -1 sagt dem Takt "abgebrochen", und die Meldung sagt, WARUM.
+            $ZeitgrenzeMinuten = 5      # gemessen an winget: erste Zeile kann dauern
+            # stderr-Blindfleck dokumentiert (NIEDRIG 2): Der Wächter sieht
+            # stdout-Zeilen und stderr-Fortschritt, aber NICHT, wenn der Kern
+            # nur intern arbeitet (ausholende MSI-Transaktion, Fassungs-
+            # abfrage ohne Ausgabe). Ein solcher Kern kann nach $Zeitgrenze-
+            # Minuten zu Unrecht als hängend gelten — die Zeitgrenze ist
+            # deshalb bewusst großzügig gewählt (5 Minuten ohne irgendeinen
+            # sichtbaren Fortschritt), und dieser Kommentar dokumentiert die
+            # Grenze statt sie zu verschweigen.
+            $letzteZeile = Get-Date
+            $stderrLetzte = 0
+            $letzteZeile = Get-Date
+            $lese = $prozess.StandardOutput.ReadLineAsync()
+            while ($true) {
+                # Eine fertige Zeile? Dann raus damit und weiter lesen.
+                if ($lese.Task.IsCompleted) {
+                    $zeile = $null
+                    try { $zeile = $lese.Task.Result } catch { $zeile = $null }
+                    $lese = $prozess.StandardOutput.ReadLineAsync()
+                    if ($null -ne $zeile) {
+                        $Warteschlange.Enqueue($zeile)
+                        $letzteZeile = Get-Date
+                        continue
+                    }
+                    # Strom zu, ohne Zeile: Prozess-Ende oder gebrochenes
+                    # Rohr - Rest aus stderr holen, dann Marke schreiben.
+                    break
+                }
+                # Prozess-Ende geht vor: Auch ohne Zeilen-Ende fertig lesen.
+                # NIEDRIG 1 (Leiti, Pruefrunde 2): Der Rest kommt NICHT mehr
+                # synchron vom selben Reader, auf dem $lese (ReadLineAsync)
+                # laeuft - Sync/Async-Mix auf einem StreamReader ist
+                # undefiniert, die letzte Zeile kann verloren gehen. Gelesen
+                # wird nur ueber die laufende Async-Task: Solange sie Zeilen
+                # liefert, weiter; bricht sie mit Strom-Ende ab (Ergebnis
+                # $null), ist der Rest weg und die Marke kommt.
+                if ($prozess.HasExited) {
+                    while ($lese.Task.IsCompleted) {
+                        $z = $null
+                        try { $z = $lese.Task.Result } catch { $z = $null }
+                        $lese = $prozess.StandardOutput.ReadLineAsync()
+                        if ($null -ne $z) { $Warteschlange.Enqueue($z) } else { break }
+                    }
+                    break
+                }
+                # Haengt der Kern? Zeitgrenze seit dem letzten FORTSCHRITT.
+                # NIEDRIG 2 (Leiti, Pruefrunde 2): Fortschritt ist nicht nur
+                # eine stdout-Zeile - ein lebendiger Kern, der ueber 5 Minuten
+                # still auf stdout arbeitet oder NUR nach stderr schreibt
+                # (grosses MSI), wuerde mitten in der Installation getoetet,
+                # halbe Paket-Transaktion. Der laufende stderr-ReadToEndAsync
+                # wird MITGEPRUEFT: Ist seine Task fertig und neuer Text
+                # vorgelegen, gilt das als Fortschritt. Wo das nicht zu
+                # sehen ist, gilt die Zeitgrenze - und der stderr-Blindfleck
+                # steht im Kommentar (siehe unten).
+                $stderrFortschritt = $false
+                try {
+                    if ($fehlerFertig.Wait(0) -and $fehlerFertig.IsCompleted) {
+                        $stderrText = $fehlerFertig.Result
+                        if ($stderrText -and $stderrText.Length -gt $stderrLetzte) {
+                            $stderrLetzte = $stderrText.Length
+                            $stderrFortschritt = $true
+                            $letzteZeile = Get-Date
+                        }
+                    }
+                } catch { }
+                if (((Get-Date) - $letzteZeile).TotalMinutes -ge $ZeitgrenzeMinuten -and -not $stderrFortschritt) {
+                    # Baum-Kill ueber taskkill (Leiti, Pruefrunde 2): Kill($true)
+                    # (ganzer Baum) gibt es erst ab .NET Core 3.0, die
+                    # Produktiv-Laufzeit ist Windows PowerShell 5.1 mit .NET
+                    # Framework - der Aufruf wuerde dort IMMER eine
+                    # MethodException werfen, und der stille Fallback Kill()
+                    # toetet nur den Kern selbst: Der haengende Enkel
+                    # (winget/choco/msiexec, die haeufigste Hang-Ursache)
+                    # ueberlebt mit offenen Sperren, waehrend das Protokoll
+                    # "Kern wurde beendet" meldet. taskkill /PID <id> /T /F
+                    # toetet den GANZEN Baum - und die Meldung ist sichtbar,
+                    # nicht still: Misslingt auch sie, steht es im Protokoll.
+                    try {
+                        taskkill /PID $($prozess.Id) /T /F 2>&1 | ForEach-Object { "$_" } | Out-Null
+                        $Warteschlange.Enqueue('[Fehler] Zeitgrenze: Kern haengt seit ' + $ZeitgrenzeMinuten + ' Minuten ohne Ausgabe und ohne Prozess-Ende - Prozessbaum (PID ' + $prozess.Id + ') wurde per taskkill /T /F beendet')
+                    } catch {
+                        # Auch der Baum-Kill kann scheitern (Rechte, Prozess
+                        # schon weg). Das darf NICHT still bleiben: Meldung
+                        # in die Warteschlange, damit es im Protokoll steht.
+                        $Warteschlange.Enqueue('[Fehler] Zeitgrenze: Prozessbaum-Kill misslungen (PID ' + $prozess.Id + '): ' + $_.Exception.Message)
+                    }
+                    $Warteschlange.Enqueue($MARKE_FERTIG + '-1')
+                    break
+                }
+                Start-Sleep -Milliseconds 100
             }
             $fehler = $fehlerFertig.Result
             $prozess.WaitForExit()
@@ -1595,15 +1711,24 @@ function Starte-FensterNeu {
 
 # Ein gemeinsames Nachsehen, manuell und automatisch (Feldtest 26.11.2026):
 # Der Auftrag `pruefen` des Kerns sieht NUR nach, er installiert nichts.
+# Netz (3.3.21, Prueferfund GUI:2690): Der Start lief bisher OHNE
+# Fuehre-Sicher-Aus. Scheiterte Starte-Kette VOR dem BeginInvoke (Runspace
+# oeffnen, PowerShell erzeugen), wurde keine FERTIG-Marke geschrieben, der
+# Takt lief ins Leere — und die Klicksperre der automatischen Pruefung blieb
+# ewig stehen. Derselbe Schutz wie bei BtnStart/BtnPruefen: das ganze
+# Nachsehen im Netz, im Fehlerfall Freigabe (Setze-Beschaeftigt $false),
+# Raeumen, Fehlermeldung und Log.
 function Starte-Nachsehen {
     # Automatisch heisst: ohne die Karte aufzuklappen, das Fenster ist gerade
     # erst offen; der Wechsel in die Protokollansicht gehoert zum Knopf.
     param([switch]$Automatisch)
     if ($Lauf.ps -or $Lauf.kind -gt 0) { return }
-    Setze-Beschaeftigt $true $T['status_sieht_nach']
-    if (-not $Automatisch) { Zeige-Details $true }
-    Starte-Kette -Auftraege @(@{ Name = 'pruefen'; Titel = 'Was steht an' }) -Art 'pruefen'
-    $Takt.Start()
+    Fuehre-Sicher-Aus -Was 'Nachsehen' -Tun {
+        Setze-Beschaeftigt $true $T['status_sieht_nach']
+        if (-not $Automatisch) { Zeige-Details $true }
+        Starte-Kette -Auftraege @(@{ Name = 'pruefen'; Titel = 'Was steht an' }) -Art 'pruefen'
+        $Takt.Start()
+    }
 }
 
 $E.BtnStart.Add_Click({
@@ -2141,7 +2266,10 @@ function Neue-SitzZeile {
     # Segoe UI 13 aus dem Dokument, genau wie die Tageseintraege darunter.
     param([string]$Zeile)
     $p = New-Object System.Windows.Documents.Paragraph
-    $p.Margin = New-Object System.Windows.Thickness(0, 1, 0, 1)
+    # Einheitliche Abstaende (3.3.21, Punkt 2): 2 px statt 1 px — die Zeilen
+    # klebten aneinander, ohne dass die Hierarchie (Tageskoepfe 12/4,
+    # Eintraege darunter) sich veraendert.
+    $p.Margin = New-Object System.Windows.Thickness(0, 2, 0, 2)
     $p.Padding = New-Object System.Windows.Thickness(4, 1, 4, 1)
     $r = New-Object System.Windows.Documents.Run($Zeile)
     $r.Foreground = $fenster.FindResource('Schrift')
@@ -2187,7 +2315,9 @@ function Zeige-ProtokollAnsicht {
         [void]$sitzKopf.Inlines.Add($sitzWort); [void]$doc.Blocks.Add($sitzKopf)
         if (@($script:SitzVerlauf).Count -eq 0) {
             $p = New-Object System.Windows.Documents.Paragraph
-            $p.Margin = New-Object System.Windows.Thickness(0, 1, 0, 1)
+            # Einheitliche Abstaende (3.3.21, Punkt 2): wie die Sitzungszeilen
+            # oben 2 px statt 1 px - der leere Fall klebt nicht.
+            $p.Margin = New-Object System.Windows.Thickness(0, 2, 0, 2)
             $r = New-Object System.Windows.Documents.Run($T['protokoll_bereit'])
             $r.Foreground = $lei; [void]$p.Inlines.Add($r); [void]$doc.Blocks.Add($p)
         } else {
@@ -2210,7 +2340,8 @@ function Zeige-ProtokollAnsicht {
             if ($null -eq $script:SitzTrenner) { $script:SitzTrenner = $kopf }
             foreach ($ein in $tag.Eintraege) {
                 $p = New-Object System.Windows.Documents.Paragraph
-                $p.Margin = New-Object System.Windows.Thickness(0, 1, 0, 1)
+                # Gleiche Abstaende wie die Sitzungszeilen oben (3.3.21, Punkt 2).
+                $p.Margin = New-Object System.Windows.Thickness(0, 2, 0, 2)
                 $p.Padding = New-Object System.Windows.Thickness(4, 1, 4, 1)
                 if ($ein.Stufe -eq 'ERROR') { $p.Background = $fehlerFlaeche }
                 $zeit = New-Object System.Windows.Documents.Run($ein.Zeit)
@@ -2392,6 +2523,18 @@ function Ende-NebenherLaden {
     } catch {
         # Kein stiller Abbruch mehr: der Fehler gehoert ins Log, das Fenster
         # bleibt offen (der Dispatcher-Haken weiter unten faengt den Rest).
+        # Diagnose-Luecke geschlossen (3.3.21, Punkt 4): auch hier die
+        # Error-Records des Runspace mitlesen, bevor der Lauf als
+        # "abgebrochen" endet - der Fehlertext gehoert ins Protokoll.
+        try {
+            foreach ($fehlerRecord in @($n.Ps.Streams.Error)) {
+                $text4 = '[Fehler] ' + $fehlerRecord.Exception.Message
+                $Warteschlange.Enqueue($text4)
+                try {
+                    Add-Content -Path $LogPfad -Value ('[{0}] [GUI] [ERROR] Nebenlauf: {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $fehlerRecord.Exception.Message) -Encoding UTF8
+                } catch { }
+            }
+        } catch { }
         try { Write-EigenesLog $_ } catch { }
         try { $E.TxtHardware.Text = $T['hardware_fehler'] } catch { }
     } finally {
@@ -2550,6 +2693,22 @@ function Ende-FassungsAbfrage {
         # erneut (Netz weg, kaputtes JSON, ein Wurf im Faden). Durchlassen
         # wuerde das Fenster still sterben lassen; der Fehler gehoert ins
         # Log, und der Stempel unten im finally schreibt trotzdem weiter.
+        #
+        # Diagnose-Luecke geschlossen (3.3.21, Punkt 4): Stirbt das Lesen im
+        # Hintergrund, landet die Ausnahme UNGELESEN in $n.Ps.Streams.Error,
+        # und der Lauf endet als "abgebrochen (Code -1)" ohne Fehlertext.
+        # Die Fehler der Pruefkette werden jetzt MITGELESEN: erst die
+        # Error-Records des Runspace (das ist der eigentliche Fehlertext,
+        # den sonst keiner sieht), dann die Ausnahme selbst.
+        try {
+            foreach ($fehlerRecord in @($n.Ps.Streams.Error)) {
+                $text4 = '[Fehler] ' + $fehlerRecord.Exception.Message
+                $Warteschlange.Enqueue($text4)
+                try {
+                    Add-Content -Path $LogPfad -Value ('[{0}] [GUI] [ERROR] Pruefkette: {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $fehlerRecord.Exception.Message) -Encoding UTF8
+                } catch { }
+            }
+        } catch { }
         try { Write-EigenesLog $_ } catch { }
     } finally {
         # Der Stempel gehoert ins finally (zurueckportiert aus v3.3.15): er
@@ -2659,6 +2818,18 @@ function Ende-Installation {
     } catch {
         # Kein blindes Catch mehr: der Fehler gehoert ins Log, sonst steht
         # spaeter nur die pauschale "keine Antwort"-Zeile ohne Fundstelle.
+        # Diagnose-Luecke geschlossen (3.3.21, Punkt 4): auch hier die
+        # Error-Records des Runspace mitlesen - der Fehlertext gehoert ins
+        # Protokoll, nicht in einen ungelesenen Strom.
+        try {
+            foreach ($fehlerRecord in @($n.Ps.Streams.Error)) {
+                $text4 = '[Fehler] ' + $fehlerRecord.Exception.Message
+                $Warteschlange.Enqueue($text4)
+                try {
+                    Add-Content -Path $LogPfad -Value ('[{0}] [GUI] [ERROR] Installation: {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $fehlerRecord.Exception.Message) -Encoding UTF8
+                } catch { }
+            }
+        } catch { }
         try { Write-EigenesLog $_ } catch { }
     }
     try { $n.Ps.Dispose(); $n.Rs.Dispose() } catch { }
