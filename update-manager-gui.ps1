@@ -88,7 +88,7 @@ param(
 # (.github/workflows/release.yml) bricht ab, wenn der Tag v<Version> nicht zu
 # BEIDEN Konstanten passt; das Setup bekommt sie von dort. Grundlage fuer das
 # spaetere Selbst-Update (SELBST-UPDATE.md).
-$UpdaterVersion = '3.3.18'
+$UpdaterVersion = '3.3.19'
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -536,6 +536,10 @@ $xamlText = @'
     </StackPanel>
 
     <StackPanel Grid.Row="1">
+    <!-- Kurzer Sicherheits-Hinweis (3.3.19): eine Zeile oben, mehr verspricht
+         die Uebersicht nicht; Details stehen unten und im Protokoll. -->
+    <TextBlock x:Name="TxtHinweisBereit" Text="__T_protokoll_bereit__" FontSize="12"
+               Foreground="{StaticResource SchriftLei}" TextWrapping="Wrap" Margin="2,0,0,8"/>
     <!-- Standardansicht kurz (Davids Frage 08.10.2026, ob das Fenster so
          ausfuehrlich zeigen muss, was es tut): eine Zahl, ein Satz. Alles
          Weitere steht unter "Details". Farbe und Zeichen tragen zusammen. -->
@@ -585,6 +589,21 @@ $xamlText = @'
       <TextBlock x:Name="TxtErgebnisZeit" Text="" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"
                  Foreground="{StaticResource SchriftLei}"/>
     </StackPanel>
+    <!-- Kompakte Quellen-Ergebnisse (3.3.19): je Quelle eine Zeile, normale
+         Schrift, Farben wie das Ergebnis. Gefuellt wird das Feld am Laufende
+         aus den __ERGEBNIS-Zeilen des Kerns; weg aus dem sichtbaren Ablauf
+         sind Konfig-/Voraussetzungs-/Hardware-Zeilen und Banner (Filter in
+         Schreibe), die Roh-Ausgabe bleibt im Details-Feld unten und im
+         Protokoll. -->
+    <StackPanel x:Name="PanelQuellenErgebnis" Margin="2,0,0,2"/>
+    <Button x:Name="BtnLaufDetails" Style="{StaticResource KnopfLeise}" HorizontalAlignment="Left"
+            Margin="2,2,0,12" Visibility="Collapsed"
+            AutomationProperties.Name="__T_lauf_details_zeigen__">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Style="{StaticResource SymbolKnopf}" Text="&#xE70D;"/>
+        <TextBlock x:Name="TxtBtnLaufDetails" Text="__T_lauf_details_zeigen__" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+      </StackPanel>
+    </Button>
     <!-- Die Schalter stehen vorbelegt auf "alles" und sind selten anzufassen:
          zu, bis jemand sie sucht. -->
     <StackPanel x:Name="PanelEinstellungen" Visibility="Collapsed" Margin="0,0,0,12">
@@ -622,12 +641,19 @@ $xamlText = @'
                   Content="__T_schalter_store__"/>
         <CheckBox x:Name="ChkTreiber" Style="{StaticResource Schalter}" Tag="&#xE950;" IsChecked="True"
                   Content="__T_schalter_treiber__"/>
-        <!-- Intel-Auto-Install (13.12.2026): eigener Schalter UNTER den
-             Hersteller-Werkzeugen, Vorgabe AUS. Der DSA-Dienst scannt immer,
-             dieser Schalter entscheidet nur, ob der naechtliche Lauf auch
-             INSTALLIERT — Treiber-Installation ist kein stiller Vorgang. -->
-        <CheckBox x:Name="ChkIntelAuto" Style="{StaticResource Schalter}" Tag="&#xE896;" Margin="36,0,0,0" IsChecked="False"
+        <!-- Intel-Auto-Install (13.12.2026): gehoert logisch zu den
+             Hersteller-Werkzeugen (seit 3.3.19 auch sichtbar: faellt deren
+             Zeile weg, faellt dieser Schalter mit weg), steht aber seit
+             3.3.19 bündig unter den anderen Schaltern; die 36px-Einrueckung
+             brach die Flucht (Davids Screenshot zu 3.3.18). Vorgabe AUS.
+             Der DSA-Dienst scannt immer, dieser Schalter entscheidet nur,
+             ob der naechtliche Lauf auch INSTALLIERT — Treiber-Installation
+             ist kein stiller Vorgang. -->
+        <CheckBox x:Name="ChkIntelAuto" Style="{StaticResource Schalter}" Tag="&#xE896;" IsChecked="False"
                   Content="__T_schalter_intel_auto__"/>
+        <TextBlock x:Name="TxtQuellenFehlen" Text="__T_quellen_fehlen__" FontSize="12"
+                   Foreground="{StaticResource SchriftLei}" TextWrapping="Wrap"
+                   Margin="0,4,0,0" Visibility="Collapsed"/>
         <TextBlock Text="__T_schalter_dauerhaft__" FontSize="12" Foreground="{StaticResource SchriftLei}"
                    TextWrapping="Wrap" Margin="0,4,0,0"/>
         <!-- Die nächtliche Uhrzeit gehört hierher und nicht ins alte
@@ -719,16 +745,20 @@ $xamlText = @'
                  IsIndeterminate="False" Background="{StaticResource Karte}"
                  Foreground="{StaticResource AkzentText}" BorderThickness="0"/>
 
-    <!-- Live-Fenster: die letzten zehn Zeilen des laufenden Auftrags, neueste
-         unten, aeltere rutschen hoch. Nur waehrend eines Laufs sichtbar. Das
-         grosse Feld darueber behaelt den vollen Verlauf. -->
+    <!-- Details des Laufs (3.3.19, ehemals Live-Fenster): die volle
+         Roh-Ausgabe des letzten Laufs, zeichentreu in Monoschrift, nur auf
+         Knopfdruck (BtnLaufDetails). Waehrend des Laufs bleibt sie zu,
+         damit nicht jeder Schritt die Uebersicht zerbroeselt; vollstaendig
+         ist alles zusaetzlich im Protokoll (Knopf rechts unten). -->
     <Border x:Name="LiveRahmen" Grid.Row="4" Visibility="Collapsed" Background="{StaticResource Tief}"
             BorderBrush="{StaticResource Rand}" BorderThickness="1"
-            CornerRadius="12" Padding="4" Height="196" Margin="0,10,0,0">
-      <TextBlock x:Name="TxtLive" Foreground="__PROTOKOLL__" FontFamily="Cascadia Mono, Consolas"
-                 FontSize="12" LineHeight="17" LineStackingStrategy="BlockLineHeight"
-                 TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Padding="12,8"
-                 AutomationProperties.Name="__T_live_ausgabe__"/>
+            CornerRadius="12" Height="260" Margin="0,10,0,0">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4">
+        <TextBlock x:Name="TxtLive" Foreground="__PROTOKOLL__" FontFamily="Cascadia Mono, Consolas"
+                   FontSize="12" LineHeight="17" LineStackingStrategy="BlockLineHeight"
+                   TextWrapping="NoWrap" Padding="12,8"
+                   AutomationProperties.Name="__T_live_ausgabe__"/>
+      </ScrollViewer>
     </Border>
 
   </Grid>
@@ -902,8 +932,8 @@ if (Test-Path -LiteralPath $iconDatei) {
 }
 
 $E = @{}
-foreach ($name in @('TxtHardware','TxtLetzterLauf','LinkMelucio','ChkWinget','ChkChoco','ChkWindows','ChkStore','ChkTreiber','ChkIntelAuto',
-                    'LiveRahmen','TxtLive','Fortschritt','TxtStatus','TxtZeit','BtnZeit','TxtAufgabe',
+foreach ($name in @('TxtHardware','TxtLetzterLauf','LinkMelucio','ChkWinget','ChkChoco','ChkWindows','ChkStore','ChkTreiber','ChkIntelAuto','TxtQuellenFehlen',
+                    'LiveRahmen','TxtLive','TxtHinweisBereit','PanelQuellenErgebnis','BtnLaufDetails','TxtBtnLaufDetails','Fortschritt','TxtStatus','TxtZeit','TxtAufgabe','BtnZeit',
                     'BtnProtokoll','BtnSchliessen','BtnPruefen','BtnStart',
                     'ZeileNeueFassung','TxtNeueFassung','LinkNeueFassung','TxtLinkSeite','LinkUpdateSeite',
                     'BtnNeueFassung','BtnFassungSpaeter','BannerNeueFassung','ToastNeueFassung','TxtToastNeueFassung',
@@ -934,6 +964,15 @@ $E.TxtSelbstVersion.Text = ($T['selbst_version_format'] -f $UpdaterVersion)
 # Verlauf dieser Sitzung (Tafel 584): die Zeilen sammeln sich hier; die
 # zusammengelegte Karte zeigt sie als obersten Abschnitt "Diese Sitzung".
 $script:SitzVerlauf = New-Object System.Collections.Generic.List[string]
+# 3.3.19: Roh-Ausgabe des Laufs (ungefiltert, fuer das Details-Feld unten),
+# kompakte Quellen-Ergebnisse aus den __ERGEBNIS-Zeilen des Kerns, Zustand
+# des Details-Umschalters, letzte angezeigte Zeile (Wiederholungsfilter) und
+# die beim Oeffnen erkannte Quellen-Verfuegbarkeit (Setze-Quellenzeilen).
+$script:LaufRoh = New-Object System.Collections.Generic.List[string]
+$script:LaufErgebnisse = @()
+$script:LaufDetailsOffen = $false
+$script:LetzteAnzeigeZeile = $null
+$script:QuellenDa = $null
 # Erster Baustein der Tagesliste in der Karte; neue Sitzungszeilen wandern
 # davor, die Tage bleiben darunter.
 $script:SitzTrenner = $null
@@ -944,6 +983,19 @@ $script:SitzTrenner = $null
 
 function Schreibe {
     param([string]$Zeile)
+    # Kompakte Quellen-Ergebnisse (3.3.19): die Maschinenzeile des Kerns wird
+    # aufgenommen, aber NIE angezeigt (weder Sitzung noch Roh-Feld) — sie
+    # wird am Laufende zu den Ergebniszeilen unter der Karte gebaut.
+    if ($Zeile -like '__ERGEBNIS__ *') {
+        try {
+            $q = ($Zeile.Substring('__ERGEBNIS__ '.Length) | ConvertFrom-Json)
+            if ($q -and $q.quelle) {
+                $script:LaufErgebnisse = @($script:LaufErgebnisse | Where-Object { $_.quelle -ne $q.quelle })
+                $script:LaufErgebnisse += $q
+            }
+        } catch { }
+        return
+    }
     if ($Zeile -match '^(Aktualisiert|Updated):.*\((\d+) [^)]*\)\s*$') { $script:LaufAnzahl += [int]$Matches[2] }
     # Security-relevant marker of the core, see $SicherKennMuster above: the
     # pattern is built from the core's own language table, not copied here,
@@ -952,27 +1004,56 @@ function Schreibe {
         $sicherVar = Get-Variable -Name SicherZahl -Scope Script -ErrorAction SilentlyContinue
         if ($sicherVar) { $sicherVar.Value += 1 }
     }
-    # Eine Karte (Tafel 584): Zeile zuerst in die Liste, dann — wenn die Karte
-    # offen ist — sofort als Absatz in den obersten Abschnitt, vor der
-    # Tagesliste. Das Feld scrollt nicht hinterher: das Live-Fenster zeigt den
-    # Lauf ohnehin, und die Tage unten bleiben ruhig stehen.
-    $script:SitzVerlauf.Add($Zeile)
-    if ($AnsichtGeladen -and (Details-Offen) -and $null -ne $script:SitzTrenner) {
-        $E.RtfProtokoll.Document.Blocks.InsertBefore($script:SitzTrenner, (Neue-SitzZeile $Zeile))
-    } elseif ($AnsichtGeladen -and (Details-Offen)) {
-        $E.RtfProtokoll.Document.Blocks.Add((Neue-SitzZeile $Zeile))
-    }
-    # Live-Fenster: nur die letzten LIVE_ZEILEN, leere Zeilen zaehlen nicht.
+    # Roh-Ausgabe: IMMER und ungefiltert (Details-Feld unten, zeichentreu);
+    # Anzeige im Feld nur, wenn es offen ist, sonst beim Aufklappen gebaut.
     if ($Zeile.Trim()) {
-        $Live.Add($Zeile)
-        while ($Live.Count -gt $LIVE_ZEILEN) { $Live.RemoveAt(0) }
-        $E.TxtLive.Text = ($Live -join "`n")
+        $script:LaufRoh.Add($Zeile)
+        while ($script:LaufRoh.Count -gt 2000) { $script:LaufRoh.RemoveAt(0) }
+        if ($script:LaufRoh.Count -eq 1) { $E.BtnLaufDetails.Visibility = 'Visible' }
+        if ($script:LaufDetailsOffen) { $E.TxtLive.Text = ($script:LaufRoh -join "`n") }
+    }
+    # Sichtbarer Ablauf (Sitzungsliste): aufgeraeumt (3.3.19) — Banner,
+    # Trennbaender, Voraussetzungs-/Hardware-/Konfig-Zeilen und Wiederholungen
+    # bleiben raus; vollstaendig bleibt alles im Details-Feld und im Protokoll.
+    if (Zeile-Sichtbar $Zeile) {
+        # Eine Karte (Tafel 584): Zeile zuerst in die Liste, dann — wenn die Karte
+        # offen ist — sofort als Absatz in den obersten Abschnitt, vor der
+        # Tagesliste. Das Feld scrollt nicht hinterher: die Details unten zeigen
+        # den Lauf ohnehin, und die Tage unten bleiben ruhig stehen.
+        $script:SitzVerlauf.Add($Zeile)
+        if ($AnsichtGeladen -and (Details-Offen) -and $null -ne $script:SitzTrenner) {
+            $E.RtfProtokoll.Document.Blocks.InsertBefore($script:SitzTrenner, (Neue-SitzZeile $Zeile))
+        } elseif ($AnsichtGeladen -and (Details-Offen)) {
+            $E.RtfProtokoll.Document.Blocks.Add((Neue-SitzZeile $Zeile))
+        }
     }
     # Das Fenster einmal durchatmen lassen, sonst malt Windows waehrend eines
     # laengeren Laufs den Grauschleier "reagiert nicht" darueber. Ein leerer
     # Auftrag auf der Background-Ebene arbeitet alles ab, was an Zeichnen
     # ansteht — das WPF-Gegenstueck zu DoEvents, ohne WinForms zu laden.
     $fenster.Dispatcher.Invoke([action]{}, [Windows.Threading.DispatcherPriority]::Background)
+}
+
+# Sichtbar oder Rauschen? Der Filter fuer den sichtbaren Ablauf (3.3.19):
+# Trennbaender aus Gleichheitszeichen, Blockbuchstaben-Banner der Abschnitte,
+# Konfigurations-Pfade, Voraussetzungs- und Hardware-Zeilen, und eine Zeile,
+# die wortgleich auf die vorige folgt. Die GUI-eigenen Meldungen (Status,
+# Abschluss) bestehen aus normalen Saetzen und fallen nicht hinein.
+function Zeile-Sichtbar {
+    param([string]$Zeile)
+    if ([string]::IsNullOrWhiteSpace($Zeile)) {
+        if ($script:LetzteAnzeigeZeile -eq '') { return $false }
+        $script:LetzteAnzeigeZeile = ''
+        return $true
+    }
+    $z = $Zeile.Trim()
+    if ($z -eq $script:LetzteAnzeigeZeile) { return $false }
+    $script:LetzteAnzeigeZeile = $z
+    if ($z -match '^=+$') { return $false }
+    if ($z -cmatch '^[A-ZÄÖÜ0-9][A-ZÄÖÜ0-9\s:&.\-]{3,}$') { return $false }
+    if ($z -match '(?i)^(prüfe|pruefe|checking|detect|erkenne|hardware|cpu|gpu|mainboard|konfiguration|config\b|internet|kein internet|no internet|loaded|geladen)') { return $false }
+    if ($z -match '\.json') { return $false }
+    return $true
 }
 
 function Setze-Beschaeftigt {
@@ -985,12 +1066,17 @@ function Setze-Beschaeftigt {
     # when the run ends ($Ja = $false) - same state, same list.
     $E.Fortschritt.IsIndeterminate = $Ja
     if ($Ja) {
-        $Live.Clear(); $E.TxtLive.Text = ''
+        $Live.Clear()
+        $script:LaufRoh.Clear()
+        $script:LaufErgebnisse = @()
+        $script:LetzteAnzeigeZeile = $null
+        $E.TxtLive.Text = ''
+        $E.PanelQuellenErgebnis.Children.Clear()
+        $E.BtnLaufDetails.Visibility = 'Collapsed'
+        KlappLaufDetails $false
         $script:LaufAnzahl = 0
         $script:SicherZahl = 0
-        # Das Live-Fenster gehoert zu den Details: nur zeigen, wenn die offen sind.
-        $E.LiveRahmen.Visibility = if (Details-Offen) { 'Visible' } else { 'Collapsed' }
-        Zeige-Ergebnis -Zahl ([string][char]0x2026) -Satz $T['status_laeuft'] -Zeit $T['status_dauert'] -Ton 'neutral'
+        Zeige-Ergebnis -Zahl [string][char]0x2026 -Satz $T['status_laeuft'] -Zeit $T['status_dauert'] -Ton 'neutral'
     }
     Aktualisiere-Kacheln
     $E.TxtStatus.Text = $Text
@@ -1001,7 +1087,7 @@ function Setze-Beschaeftigt {
                      'BtnFilterAlles','BtnFilterFehler','TxtZeit',
                      'KachelEinstellungen','KachelVerlauf',
                      'ChkWinget','ChkChoco','ChkWindows','ChkStore','ChkTreiber','ChkIntelAuto',
-                     'ChkSelbstPruefen','BtnSpracheDe','BtnSpracheEn',
+                     'ChkSelbstPruefen','BtnSpracheDe','BtnSpracheEn','BtnLaufDetails',
                      'BtnNeueFassung','BtnFassungSpaeter')) {
         $E[$n].IsEnabled = -not $Ja
     }
@@ -1181,12 +1267,16 @@ function Starte-Kette {
 # mehr, und weil $ErrorActionPreference auf 'Stop' steht, beendete die
 # Ausnahme gleich das ganze Skript: Das Fenster verschwand (21.09.2026).
 function Gewaehlte-Auftraege {
+    # 3.3.19: Nur Quellen, die es auf diesem Geraet gibt (Erkennung aus dem
+    # Nebenlauf). Liegt die Erkennung noch nicht vor ($script:QuellenDa leer),
+    # gilt wie bisher die Wahl der Schalter.
+    $da = $script:QuellenDa
     $liste = @()
-    if ($E.ChkWinget.IsChecked)  { $liste += @{ Name = 'winget';  Titel = 'Winget' } }
-    if ($E.ChkChoco.IsChecked)   { $liste += @{ Name = 'choco';   Titel = 'Chocolatey' } }
-    if ($E.ChkWindows.IsChecked) { $liste += @{ Name = 'windows'; Titel = 'Windows Update' } }
-    if ($E.ChkStore.IsChecked)   { $liste += @{ Name = 'store';   Titel = 'Microsoft Store' } }
-    if ($E.ChkTreiber.IsChecked) { $liste += @{ Name = 'treiber'; Titel = 'Hersteller-Werkzeuge' } }
+    if ($E.ChkWinget.IsChecked  -and (-not $da -or $da.winget))   { $liste += @{ Name = 'winget';  Titel = 'Winget' } }
+    if ($E.ChkChoco.IsChecked   -and (-not $da -or $da.choco))    { $liste += @{ Name = 'choco';   Titel = 'Chocolatey' } }
+    if ($E.ChkWindows.IsChecked -and (-not $da -or $da.windows))  { $liste += @{ Name = 'windows'; Titel = 'Windows Update' } }
+    if ($E.ChkStore.IsChecked   -and (-not $da -or $da.store))    { $liste += @{ Name = 'store';   Titel = 'Microsoft Store' } }
+    if ($E.ChkTreiber.IsChecked -and (-not $da -or $da.hardware)) { $liste += @{ Name = 'treiber'; Titel = 'Hersteller-Werkzeuge' } }
     return $liste
 }
 
@@ -1281,6 +1371,7 @@ $Takt.Add_Tick({
             if ($schluss.Gut) { Setze-Beschaeftigt $false $schluss.Status -Gut }
             else              { Setze-Beschaeftigt $false $schluss.Status -Schlecht }
             Zeige-LaufErgebnis $schluss $Lauf.art $script:LaufAnzahl $dauer
+            Baue-QuellenErgebnis
             return
         }
 
@@ -1855,10 +1946,9 @@ function Zeige-Details {
     $E.BtnFilterFehler.Visibility = $filterSicht
     if ($Ja) {
         if ($AnsichtGeladen) { Zeige-ProtokollAnsicht }
-        if ($E.Fortschritt.IsIndeterminate) { $E.LiveRahmen.Visibility = 'Visible' }
-    } else {
-        $E.LiveRahmen.Visibility = 'Collapsed'
     }
+    # Das Lauf-Details-Feld unten gehoert seit 3.3.19 zum eigenen Umschalter
+    # (BtnLaufDetails), nicht mehr zur Verlauf-Karte.
     Aktualisiere-Kacheln
 }
 
@@ -1945,6 +2035,65 @@ function Zeige-LaufErgebnis {
         Zeige-Ergebnis -Zahl '!' -Satz $Schluss.Status -Zeit $T['einzelheiten_details'] -Ton 'schlecht'
     }
 }
+
+# Details-Feld unten (Roh-Ausgabe, Monospace) auf- und zuklappen. Vorgabe: zu.
+function KlappLaufDetails {
+    param([bool]$Offen)
+    $script:LaufDetailsOffen = $Offen
+    $E.LiveRahmen.Visibility = if ($Offen) { 'Visible' } else { 'Collapsed' }
+    $E.TxtBtnLaufDetails.Text = if ($Offen) { $T['lauf_details_zu'] } else { $T['lauf_details_zeigen'] }
+    if ($Offen) {
+        $E.TxtLive.Text = ($script:LaufRoh -join "`n")
+        $E.LiveRahmen.BringIntoView()
+    }
+}
+
+# Kompakte Ergebniszeilen je Quelle (3.3.19): eine Zeile je Quelle aus den
+# __ERGEBNIS-Meldungen des Kerns, normale Schrift, Farbe nach Zustand.
+# Mehrere Meldungen derselben Quelle ersetzen sich (letzte gewinnt).
+function Baue-QuellenErgebnis {
+    $E.PanelQuellenErgebnis.Children.Clear()
+    foreach ($q in $script:LaufErgebnisse) {
+        # Feste Schluessel statt dynamischer Namen: Die Probe zählt jeden
+        # $T-Schlüssel und findet keine zusammengesetzten.
+        $label = switch ("$($q.quelle)") {
+            'winget'     { $T['quelle_winget'] }
+            'choco'      { $T['quelle_choco'] }
+            'windows'    { $T['quelle_windows'] }
+            'store'      { $T['quelle_store'] }
+            'dsa'        { $T['quelle_dsa'] }
+            'hersteller' { $T['quelle_hersteller'] }
+            default      { "$($q.quelle)" }
+        }
+        $zahl = 0
+        [void][int]::TryParse("$($q.zahl)", [ref]$zahl)
+        $text = "$($q.text)"
+        if ($zahl -gt 0) {
+            $anzahl = if ($zahl -eq 1) { $T['erg_eins'] } else { ($T['erg_zahl'] -f $zahl) }
+            $anzeige = if ($text) { "$anzahl, $text" } else { $anzahl }
+        } elseif ($text) {
+            $anzeige = $text
+        } else {
+            $anzeige = $T['erg_leer']
+        }
+        $farbe = switch ("$($q.zustand)") {
+            'ok'    { 'Gut' }
+            'getan' { 'Gut' }
+            'offen' { 'Warn' }
+            'fehler' { 'Schlecht' }
+            default { 'SchriftLei' }
+        }
+        $tb = New-Object System.Windows.Controls.TextBlock
+        $tb.Text = "$($label): $($anzeige)"
+        $tb.FontSize = 13
+        $tb.Margin = '0,2,0,2'
+        $tb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+        try { $tb.Foreground = $fenster.FindResource($farbe) } catch { }
+        [void]$E.PanelQuellenErgebnis.Children.Add($tb)
+    }
+}
+
+$E.BtnLaufDetails.Add_Click({ KlappLaufDetails (-not $script:LaufDetailsOffen) })
 
 function Markiere-Knopf {
     # Der gewaehlte Knopf der Gruppe steht in der Aktionsfarbe, die anderen leise.
@@ -2142,7 +2291,42 @@ function Lade-Nebenher {
             ($roh | Where-Object { "$_".TrimStart().StartsWith('{') } | Select-Object -Last 1)
         } catch { $null }
 
-        [pscustomobject]@{ Hardware = $hardware; AufgabeJson = $aufgabe }
+        # Quellen-Erkennung (3.3.19, nebenlaeufig, nichts wird gestartet):
+        # - Winget ueber Get-Command (gleiche Pruefung wie Test-WingetAvailable im Kern).
+        # - Chocolatey ueber Get-Command, sonst ueber den Chocolatey-Pfad
+        #   (gleiche Logik wie Test-ChocoAvailable im Kern).
+        # - Store: anstossbar, solange der Protokoll-Handler ms-windows-store
+        #   eingetragen ist (das ist der Rueckfallweg des Kerns; der MDM-Weg
+        #   braucht Erhoehung und gehoert in den naechtlichen Lauf).
+        # - Windows Update: die COM-Sitzung, mit der der Kern selbst sucht.
+        # - Hardware: die Zeile oben ist nicht in den Fehler gelaufen.
+        $wingetDa = $false
+        try { $null = Get-Command winget -ErrorAction Stop; $wingetDa = $true } catch { }
+        $chocoDa = $false
+        try {
+            $null = Get-Command choco -ErrorAction Stop
+            $chocoDa = $true
+        } catch {
+            $chocoHeim = if ($env:ChocolateyInstall) { $env:ChocolateyInstall } else { Join-Path $env:ProgramData 'chocolatey' }
+            if (Test-Path (Join-Path $chocoHeim 'choco.exe')) { $chocoDa = $true }
+        }
+        $storeDa = $false
+        try { $storeDa = [bool](Test-Path 'Registry::HKEY_CLASSES_ROOT\ms-windows-store') } catch { }
+        $updateDa = $false
+        try { $wuSitzung = New-Object -ComObject Microsoft.Update.Session; $updateDa = ($null -ne $wuSitzung); $wuSitzung = $null } catch { }
+        $hwOk = ($hardware -ne $HardwareFehler) -and $hardware
+
+        [pscustomobject]@{
+            Hardware = $hardware
+            AufgabeJson = $aufgabe
+            Quellen = [pscustomobject]@{
+                winget = $wingetDa
+                choco  = $chocoDa
+                store  = $storeDa
+                windows = $updateDa
+                hardware = [bool]$hwOk
+            }
+        }
     })
     $handle = $ps.BeginInvoke()
 
@@ -2175,6 +2359,7 @@ function Ende-NebenherLaden {
             $E.TxtHardware.Text = $ergebnis.Hardware
             $a = if ($ergebnis.AufgabeJson) { $ergebnis.AufgabeJson | ConvertFrom-Json } else { $null }
             Zeige-Aufgabe $a
+            if ($ergebnis.PSObject.Properties['Quellen']) { Setze-Quellenzeilen $ergebnis.Quellen }
         }
     } catch {
         # Kein stiller Abbruch mehr: der Fehler gehoert ins Log, das Fenster
@@ -2183,6 +2368,32 @@ function Ende-NebenherLaden {
         try { $E.TxtHardware.Text = $T['hardware_fehler'] } catch { }
     } finally {
         try { $n.Ps.Dispose(); $n.Rs.Dispose() } catch { }
+    }
+}
+
+# Zeigt je Geraet nur die Quellen, die es dort gibt (3.3.19). Bis die
+# Erkennung aus dem Nebenlauf zurueck ist, bleibt alles sichtbar wie bisher;
+# die Schalter behalten ihren gespeicherten Zustand, es verschwinden nur
+# Zeilen. Windows Update und Winget gibt es praktisch immer, sie laufen
+# trotzdem durch dieselbe Erkennung, damit im Grenzfall die Meldung steht
+# statt einer nutzlosen Liste.
+function Setze-Quellenzeilen {
+    param($Quellen)
+    if (-not $Quellen) { return }
+    $script:QuellenDa = $Quellen
+    $E.ChkWinget.Visibility = if ($Quellen.winget) { 'Visible' } else { 'Collapsed' }
+    $E.ChkWindows.Visibility = if ($Quellen.windows) { 'Visible' } else { 'Collapsed' }
+    $E.ChkChoco.Visibility = if ($Quellen.choco) { 'Visible' } else { 'Collapsed' }
+    $E.ChkStore.Visibility = if ($Quellen.store) { 'Visible' } else { 'Collapsed' }
+    $E.ChkTreiber.Visibility = if ($Quellen.hardware) { 'Visible' } else { 'Collapsed' }
+    # Intel-DSA haengt logisch an den Hersteller-Werkzeugen: faellt deren
+    # Zeile weg, faellt der Auto-Install-Schalter mit weg.
+    $E.ChkIntelAuto.Visibility = $E.ChkTreiber.Visibility
+    $uebrig = @($Quellen.winget, $Quellen.windows, $Quellen.choco, $Quellen.store, $Quellen.hardware) | Where-Object { $_ }
+    if (@($uebrig).Count -gt 0) {
+        $E.TxtQuellenFehlen.Visibility = 'Collapsed'
+    } else {
+        $E.TxtQuellenFehlen.Visibility = 'Visible'
     }
 }
 

@@ -104,7 +104,7 @@ $Global:SkriptBeginn = Get-Date
 # (.github/workflows/release.yml) bricht ab, wenn der Tag v<Version> nicht zu
 # BEIDEN Konstanten passt; das Setup bekommt sie von dort. Grundlage fuer das
 # spaetere Selbst-Update (SELBST-UPDATE.md).
-$UpdaterVersion = '3.3.18'
+$UpdaterVersion = '3.3.19'
 
 # ============================================
 # ENCODING
@@ -423,6 +423,7 @@ if ($UILang -eq "de") {
         "summary_msi"           = "Mainboard: MSI Center geöffnet"
         "summary_log"           = "Log"
         "summary_done"          = "Vollständiges Update abgeschlossen!"
+        "kompakt_alles_aktuell" = "alles aktuell"
 
         # Log-Datei
         "log_not_found"         = "Log-Datei nicht gefunden!"
@@ -749,6 +750,7 @@ if ($UILang -eq "de") {
         "summary_msi"           = "Mainboard: MSI Center opened"
         "summary_log"           = "Log"
         "summary_done"          = "Full update completed!"
+        "kompakt_alles_aktuell" = "all up to date"
 
         # Log file
         "log_not_found"         = "Log file not found!"
@@ -1430,6 +1432,19 @@ function Show-SectionHeader {
     Write-Host "============================================`n" -ForegroundColor $ColorHeader
 }
 
+# Kompakte Ergebniszeile je Quelle (3.3.19): eine maschinenlesbare Zeile auf
+# stdout, die die Oberflaeche aufnimmt und als eigene Ergebniszeile zeigt.
+# Die Details bleiben im Protokoll und in der Live-Ausgabe; diese Zeile ist
+# nur fuer die kompakte Uebersicht. Nicht ins Log, damit die Protokoll-Ansicht
+# keine Maschinenzeilen zeigt; im interaktiven Menue ist sie harmlos.
+# Zustand: 'ok' (nichts offen), 'offen' (gefunden, nicht angefasst),
+# 'getan' (installiert), 'angestossen' (App/Scan angestossen), 'fehler'.
+function Schreibe-QuellenErgebnis {
+    param([string]$Quelle, [int]$Zahl, [string]$Text, [string]$Zustand)
+    $ergebnis = [pscustomobject]@{ quelle = $Quelle; zahl = $Zahl; text = $Text; zustand = $Zustand }
+    Write-Host ("__ERGEBNIS__ " + ($ergebnis | ConvertTo-Json -Compress))
+}
+
 function Read-SingleKey {
     param([string]$Prompt = "", [string]$Vorgabe = "j")
 
@@ -1741,9 +1756,10 @@ function Update-Winget {
         $timeout = if ($Global:Config -and $Global:Config.updateSources.winget.timeoutSeconds) { $Global:Config.updateSources.winget.timeoutSeconds } else { 90 }
 
         $result = Lies-JobAusgabe (Run-JobWithTimeout -ScriptBlock { winget upgrade 2>&1 } -TimeoutSeconds $timeout) $T['winget_timeout'] $timeout
-        if ($null -eq $result) { return }
+        if ($null -eq $result) { Schreibe-QuellenErgebnis -Quelle 'winget' -Zahl 0 -Text $T['winget_timeout'] -Zustand 'fehler'; return }
 
-        $updates = $result | Where-Object { $_ -match "winget$" }
+        $updates = @($result | Where-Object { $_ -match 'winget$' })
+        $paketNamen = (((@($updates) | ForEach-Object { ($_ -replace '\s{2,}.*$','') }) | Select-Object -First 3) -join ', ')
 
         if ($updates.Count -gt 0) {
             Write-Host "`n$($updates.Count) $($T['winget_updates_found'])`n" -ForegroundColor $ColorSuccess
@@ -1757,6 +1773,7 @@ function Update-Winget {
                 $r = Read-SingleKey "$($T['winget_install_prompt']) $($T['yes_no_prompt'])"
                 if (-not (Test-YesResponse $r)) {
                     Write-Log $T['winget_skipped'] "WARNING"
+                    Schreibe-QuellenErgebnis -Quelle 'winget' -Zahl $updates.Count -Text $paketNamen -Zustand 'offen'
                     return
                 }
             }
@@ -1823,12 +1840,15 @@ function Update-Winget {
             } else {
                 Write-Log $T['winget_done'] "SUCCESS"
             }
+            Schreibe-QuellenErgebnis -Quelle 'winget' -Zahl $updates.Count -Text $paketNamen -Zustand $(if ($wingetExit -ne 0 -and -not $nachlaufGestartet) { 'fehler' } else { 'getan' })
         } else {
             Write-Host "$($T['winget_none'])`n" -ForegroundColor $ColorSuccess
             Write-Log $T['winget_none'] "SUCCESS"
+            Schreibe-QuellenErgebnis -Quelle 'winget' -Zahl 0 -Text $T['kompakt_alles_aktuell'] -Zustand 'ok'
         }
     } catch {
         Write-Log "$($T['winget_error']): $($_.Exception.Message)" "ERROR"
+        Schreibe-QuellenErgebnis -Quelle 'winget' -Zahl 0 -Text $T['winget_error'] -Zustand 'fehler'
     }
 }
 
@@ -1859,12 +1879,13 @@ function Update-Chocolatey {
         $timeout = if ($Global:Config -and $Global:Config.updateSources.chocolatey.timeoutSeconds) { $Global:Config.updateSources.chocolatey.timeoutSeconds } else { 90 }
 
         $result = Lies-JobAusgabe (Run-JobWithTimeout -ScriptBlock { choco outdated 2>&1 } -TimeoutSeconds $timeout) $T['choco_timeout'] $timeout
-        if ($null -eq $result) { return }
+        if ($null -eq $result) { Schreibe-QuellenErgebnis -Quelle 'choco' -Zahl 0 -Text $T['choco_timeout'] -Zustand 'fehler'; return }
 
         Write-Host ""
         Write-Host $result
 
-        $packageLines = $result | Where-Object { $_ -match "^\S+\|" -and $_ -notmatch "^Output" }
+        $packageLines = $result | Where-Object { $_ -match '^\S+\|' -and $_ -notmatch '^Output' }
+        $paketNamen = (((@($packageLines) | ForEach-Object { ($_ -split '\|')[0] }) | Select-Object -First 3) -join ', ')
 
         if ($packageLines.Count -gt 0) {
             $autoAccept = $Global:Config -and $Global:Config.updateSources.chocolatey.autoAccept
@@ -1873,6 +1894,7 @@ function Update-Chocolatey {
                 $r = Read-SingleKey "$($T['choco_install_prompt']) $($T['yes_no_prompt'])"
                 if (-not (Test-YesResponse $r)) {
                     Write-Log $T['choco_skipped'] "WARNING"
+                    Schreibe-QuellenErgebnis -Quelle 'choco' -Zahl $packageLines.Count -Text $paketNamen -Zustand 'offen'
                     return
                 }
             }
@@ -1885,15 +1907,19 @@ function Update-Chocolatey {
             $chocoExit = $LASTEXITCODE
             if (@(0, 1641, 3010) -contains $chocoExit) {
                 Write-Log $T['choco_done'] "SUCCESS"
+                Schreibe-QuellenErgebnis -Quelle 'choco' -Zahl $packageLines.Count -Text $paketNamen -Zustand 'getan'
             } else {
                 Write-Log "$($T['choco_teilfehler']) (Exit: $chocoExit)" "ERROR"
+                Schreibe-QuellenErgebnis -Quelle 'choco' -Zahl $packageLines.Count -Text $paketNamen -Zustand 'fehler'
             }
         } else {
             Write-Host "`n$($T['choco_none'])`n" -ForegroundColor $ColorSuccess
             Write-Log $T['choco_none'] "SUCCESS"
+            Schreibe-QuellenErgebnis -Quelle 'choco' -Zahl 0 -Text $T['kompakt_alles_aktuell'] -Zustand 'ok'
         }
     } catch {
         Write-Log "$($T['choco_error']): $($_.Exception.Message)" "ERROR"
+        Schreibe-QuellenErgebnis -Quelle 'choco' -Zahl 0 -Text $T['choco_error'] -Zustand 'fehler'
     }
 }
 
@@ -2021,6 +2047,7 @@ function Update-Windows {
 
     if (-not (Test-PSWindowsUpdateModule)) {
         Write-Log $T['wu_module_missing'] "ERROR"
+        Schreibe-QuellenErgebnis -Quelle 'windows' -Zahl 0 -Text $T['wu_module_missing'] -Zustand 'fehler'
 
         $psVer = $PSVersionTable.PSVersion.Major
         Write-Host "$($T['wu_ps_version']): $psVer" -ForegroundColor $ColorInfo
@@ -2067,7 +2094,8 @@ function Update-Windows {
             Import-Module PSWindowsUpdate -ErrorAction Stop
             Get-WindowsUpdate -MicrosoftUpdate
         } -TimeoutSeconds $timeout) $T['wu_timeout'] $timeout
-        if ($null -eq $updates) { return }
+        if ($null -eq $updates) { Schreibe-QuellenErgebnis -Quelle 'windows' -Zahl 0 -Text $T['wu_timeout'] -Zustand 'fehler'; return }
+        $titelNamen = (((@($updates) | ForEach-Object { "$($_.Title)" }) | Select-Object -First 3) -join ', ')
 
         Write-Host ""
 
@@ -2079,6 +2107,7 @@ function Update-Windows {
         if ($updates.Count -eq 0) {
             Write-Host "$($T['wu_none'])`n" -ForegroundColor $ColorSuccess
             Write-Log $T['wu_none'] "SUCCESS"
+            Schreibe-QuellenErgebnis -Quelle 'windows' -Zahl 0 -Text $T['kompakt_alles_aktuell'] -Zustand 'ok'
             return
         }
 
@@ -2096,6 +2125,7 @@ function Update-Windows {
                 Install-WindowsUpdate -MicrosoftUpdate -AcceptAll -AutoReboot:$false -NotCategory "Drivers"
             }
             Write-Log $T['wu_done'] "SUCCESS"
+            Schreibe-QuellenErgebnis -Quelle 'windows' -Zahl $updates.Count -Text $titelNamen -Zustand 'getan'
 
             if (Get-WURebootStatus -Silent) {
                 Write-Host "`n$($T['wu_reboot'])`n" -ForegroundColor $ColorWarning
@@ -2103,9 +2133,11 @@ function Update-Windows {
             }
         } else {
             Write-Log $T['wu_skipped'] "WARNING"
+            Schreibe-QuellenErgebnis -Quelle 'windows' -Zahl $updates.Count -Text $titelNamen -Zustand 'offen'
         }
     } catch {
         Write-Log "$($T['wu_error']): $($_.Exception.Message)" "ERROR"
+        Schreibe-QuellenErgebnis -Quelle 'windows' -Zahl 0 -Text $T['wu_error'] -Zustand 'fehler'
     }
 }
 
@@ -2155,6 +2187,7 @@ function Update-MicrosoftStore {
         Write-Host $T['store_scan_done'] -ForegroundColor $ColorSuccess
         Write-Host "$($T['store_scan_hint'])`n" -ForegroundColor $ColorInfo
         Write-Log $T['store_scan_done'] "SUCCESS"
+        Schreibe-QuellenErgebnis -Quelle 'store' -Zahl 0 -Text $T['store_scan_done'] -Zustand 'angestossen'
         return
     }
 
@@ -2171,8 +2204,10 @@ function Update-MicrosoftStore {
         Write-Host $T['store_opened'] -ForegroundColor $ColorSuccess
         Write-Host "$($T['store_hint'])`n" -ForegroundColor $ColorInfo
         Write-Log $T['store_opened'] "SUCCESS"
+        Schreibe-QuellenErgebnis -Quelle 'store' -Zahl 0 -Text $T['store_opened'] -Zustand 'angestossen'
     } catch {
         Write-Log "$($T['store_error']): $($_.Exception.Message)" "ERROR"
+        Schreibe-QuellenErgebnis -Quelle 'store' -Zahl 0 -Text $T['store_error'] -Zustand 'fehler'
         Write-Host "$($T['error_prefix']): $($_.Exception.Message)`n" -ForegroundColor $ColorError
     }
 }
@@ -2202,6 +2237,7 @@ function Update-NVIDIA {
                 Write-Host $T['nvidia_started'] -ForegroundColor $ColorSuccess
                 Write-Host "$($T['nvidia_hint'])`n" -ForegroundColor $ColorInfo
                 Write-Log "NVIDIA App launched: $path" "SUCCESS"
+                Schreibe-QuellenErgebnis -Quelle 'hersteller' -Zahl 0 -Text $T['nvidia_started'] -Zustand 'angestossen'
                 return
             }
         }
@@ -2220,7 +2256,8 @@ function Update-NVIDIA {
                 Start-Process $path -ErrorAction SilentlyContinue
                 Write-Host $T['nvidia_gfe_started'] -ForegroundColor $ColorSuccess
                 Write-Host "$($T['nvidia_gfe_hint'])`n" -ForegroundColor $ColorInfo
-                Write-Log "GeForce Experience launched: $path" "SUCCESS"
+                                Write-Log "GeForce Experience launched: $path" "SUCCESS"
+                Schreibe-QuellenErgebnis -Quelle 'hersteller' -Zahl 0 -Text $T['nvidia_gfe_started'] -Zustand 'angestossen'
                 return
             }
         }
@@ -2260,6 +2297,7 @@ function Update-AMD {
                 Write-Host $T['amd_started'] -ForegroundColor $ColorSuccess
                 Write-Host "$($T['amd_hint'])`n" -ForegroundColor $ColorInfo
                 Write-Log "AMD Radeon Software launched: $path" "SUCCESS"
+                Schreibe-QuellenErgebnis -Quelle 'hersteller' -Zahl 0 -Text $T['amd_started'] -Zustand 'angestossen'
                 return
             }
         }
@@ -2559,6 +2597,7 @@ function Update-Intel {
             Write-Host $T['intel_hint'] -ForegroundColor $ColorInfo
             Write-Host "$($T['intel_download'])`n" -ForegroundColor $ColorInfo
             Write-Log $T['intel_not_found'] "WARNING"
+            Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl 0 -Text $T['intel_not_found'] -Zustand 'fehler'
             return
         }
 
@@ -2570,6 +2609,7 @@ function Update-Intel {
             try { if ($Global:Config.hardwareVendors.intel.restPort) { $nenn = [int]$Global:Config.hardwareVendors.intel.restPort } } catch { }
             Write-Host ($T['intel_api_port'] -f $nenn) -ForegroundColor $ColorWarning
             Write-Log ($T['intel_api_port'] -f $nenn) "WARNING"
+            Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl 0 -Text ($T['intel_api_port'] -f $nenn) -Zustand 'fehler'
             Start-IntelDsaTray
             return
         }
@@ -2578,6 +2618,7 @@ function Update-Intel {
         if ($null -eq $scan) {
             Write-Host $T['intel_api_gestoert'] -ForegroundColor $ColorWarning
             Write-Log $T['intel_api_gestoert'] "ERROR"
+            Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl 0 -Text $T['intel_api_gestoert'] -Zustand 'fehler'
             Start-IntelDsaTray
             return
         }
@@ -2590,6 +2631,7 @@ function Update-Intel {
         if ($scan.Verfuegbar.Count -eq 0) {
             Write-Host "$(($T['intel_api_keine'] -f $scan.Stand))`n" -ForegroundColor $ColorSuccess
             Write-Log ($T['intel_api_keine'] -f $scan.Stand) "SUCCESS"
+            Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl 0 -Text $T['kompakt_alles_aktuell'] -Zustand 'ok'
             return
         }
 
@@ -2598,6 +2640,7 @@ function Update-Intel {
         }
         Write-Host "   $($T['intel_api_offen'] -f $scan.Verfuegbar.Count, $scan.Stand)`n" -ForegroundColor $ColorWarning
         Write-Log ($T['intel_api_offen'] -f $scan.Verfuegbar.Count, $scan.Stand) "WARNING"
+        Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl $scan.Verfuegbar.Count -Text (((@($scan.Verfuegbar | ForEach-Object { $_.Name }) | Select-Object -First 3)) -join ', ') -Zustand 'offen'
 
         $autoInstall = $false
         try { if ($Global:Config.hardwareVendors.intel.autoInstall -is [bool]) { $autoInstall = $Global:Config.hardwareVendors.intel.autoInstall } } catch { }
@@ -2617,8 +2660,10 @@ function Update-Intel {
             Write-Host "   $($T['intel_install_ok']): $(@($ergebnis.Ok) -join ', ')`n" -ForegroundColor $ColorSuccess
             Write-Log "$($T['intel_install_ok']): $(@($ergebnis.Ok) -join ', ')" "SUCCESS"
         }
+        Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl (@($ergebnis.Ok).Count + @($ergebnis.Fehler).Count) -Text (((@($ergebnis.Ok) + @($ergebnis.Fehler)) | Select-Object -First 3) -join ', ') -Zustand $(if (@($ergebnis.Fehler).Count -gt 0 -and @($ergebnis.Ok).Count -eq 0) { 'fehler' } else { 'getan' })
     } catch {
         Write-Log "$($T['intel_error']): $($_.Exception.Message)" "ERROR"
+        Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl 0 -Text $T['intel_error'] -Zustand 'fehler'
         Write-Host "$($T['error_prefix']): $($_.Exception.Message)`n" -ForegroundColor $ColorError
     }
 }
@@ -2669,6 +2714,7 @@ function Update-MSI {
             Write-Host $T['msi_opened'] -ForegroundColor $ColorSuccess
             Write-Host "$($T['msi_hint'])`n" -ForegroundColor $ColorInfo
             Write-Log $T['msi_opened'] "SUCCESS"
+            Schreibe-QuellenErgebnis -Quelle 'hersteller' -Zahl 0 -Text $T['msi_opened'] -Zustand 'angestossen'
         } else {
             Write-Host "$($T['msi_not_found'])`n" -ForegroundColor $ColorWarning
             Write-Host "$($T['msi_download'])`n" -ForegroundColor $ColorInfo
@@ -3492,11 +3538,14 @@ function Show-OffeneUpdates {
             $treffer | ForEach-Object { Write-Host "   $($_.Trim())" -ForegroundColor White }
             Write-Host "   $($treffer.Count) $($T['check_found'])`n" -ForegroundColor $ColorWarning
             Write-Log "$($T['check_winget']) $($treffer.Count)" "INFO"
+            Schreibe-QuellenErgebnis -Quelle 'winget' -Zahl $treffer.Count -Text (((@($treffer | ForEach-Object { ($_ -replace '\s{2,}.*$','') }) | Select-Object -First 3)) -join ', ') -Zustand 'offen'
         } else {
             Write-Host "   $($T['check_none'])`n" -ForegroundColor $ColorSuccess
+            Schreibe-QuellenErgebnis -Quelle 'winget' -Zahl 0 -Text $T['kompakt_alles_aktuell'] -Zustand 'ok'
         }
     } else {
         Write-Host "   $($T['winget_not_installed'])`n" -ForegroundColor $ColorWarning
+        Schreibe-QuellenErgebnis -Quelle 'winget' -Zahl 0 -Text $T['winget_not_installed'] -Zustand 'fehler'
     }
 
     if (Test-ChocoAvailable) {
@@ -3510,8 +3559,10 @@ function Show-OffeneUpdates {
             }
             Write-Host "   $($zeilenC.Count) $($T['check_found'])`n" -ForegroundColor $ColorWarning
             Write-Log "$($T['check_choco']) $($zeilenC.Count)" "INFO"
+            Schreibe-QuellenErgebnis -Quelle 'choco' -Zahl $zeilenC.Count -Text (((@($zeilenC | ForEach-Object { ($_ -split '\|')[0] }) | Select-Object -First 3)) -join ', ') -Zustand 'offen'
         } else {
             Write-Host "   $($T['check_none'])`n" -ForegroundColor $ColorSuccess
+            Schreibe-QuellenErgebnis -Quelle 'choco' -Zahl 0 -Text $T['kompakt_alles_aktuell'] -Zustand 'ok'
         }
     }
 
@@ -3547,8 +3598,10 @@ function Show-OffeneUpdates {
                     Write-Log "$($T['check_windows']) $($wu.Titel.Count)" "INFO"
                 }
                 Write-Host "   $($wu.Titel.Count) $($T['check_found'])`n" -ForegroundColor $ColorWarning
+                Schreibe-QuellenErgebnis -Quelle 'windows' -Zahl $wu.Titel.Count -Text '' -Zustand 'offen'
             } else {
                 Write-Host "   $($T['check_none'])`n" -ForegroundColor $ColorSuccess
+                Schreibe-QuellenErgebnis -Quelle 'windows' -Zahl 0 -Text $T['kompakt_alles_aktuell'] -Zustand 'ok'
             }
             Write-WindowsWeitereUpdates -Bekannt $wu.Titel -TimeoutSeconds $wuGrenze
         }
@@ -3566,15 +3619,18 @@ function Show-OffeneUpdates {
             if ($null -eq $scan) {
                 Write-Host "   $($T['intel_api_gestoert'])`n" -ForegroundColor $ColorWarning
                 Write-Log $T['intel_api_gestoert'] "WARNING"
+                Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl 0 -Text $T['intel_api_gestoert'] -Zustand 'fehler'
             } elseif ($scan.Verfuegbar.Count -gt 0) {
                 foreach ($u in $scan.Verfuegbar) {
                     Write-Host "   $($u.Name) $($u.Version)" -ForegroundColor White
                 }
                 Write-Host "   $($scan.Verfuegbar.Count) $($T['check_found'])`n" -ForegroundColor $ColorWarning
                 Write-Log "$($T['check_intel']) $($scan.Verfuegbar.Count)" "WARNING"
+                Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl $scan.Verfuegbar.Count -Text (((@($scan.Verfuegbar | ForEach-Object { $_.Name }) | Select-Object -First 3)) -join ', ') -Zustand 'offen'
             } else {
                 Write-Host "   $($T['check_none'])`n" -ForegroundColor $ColorSuccess
                 Write-Log ($T['intel_api_keine'] -f $scan.Stand) "SUCCESS"
+                Schreibe-QuellenErgebnis -Quelle 'dsa' -Zahl 0 -Text $T['kompakt_alles_aktuell'] -Zustand 'ok'
             }
         }
     }
