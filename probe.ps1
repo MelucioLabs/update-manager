@@ -366,7 +366,7 @@ if ((Test-Path $Kern) -and (Test-Path $Gui)) {
         if ($daneben.Count -eq 0) { Melde 'ok' "Fenster: Code 0 ist gruen, alles andere rot mit Verweis aufs Protokoll" }
         else { Schlecht "Fenster wertet Exit-Codes falsch: $(($daneben | ForEach-Object { "$($_.Art)/$($_.Code)" }) -join ', ')" }
     }
-    if ($guiText3c -match 'MARKE_FERTIG \+ \$prozess\.ExitCode') {
+    if ($guiText3c -match 'MARKE_FERTIG \+ \$(prozess\.ExitCode|schlussCode)') {
         Melde 'ok' "das Fenster liest den Exit-Code des Kerns"
     } else {
         Schlecht "das Fenster liest den Exit-Code des Kerns nicht — es meldet wieder immer 'Fertig'"
@@ -954,6 +954,62 @@ if (Test-Path $ReleaseYml) {
         } else {
             Schlecht "release.yml: pwsh-Block unlesbar, der Release-Lauf faellt an: $($parsefehler5i -join ' | ')"
         }
+    }
+}
+
+# ── 5j. Regression 3.3.19 und 3.3.20-Wuensche (David, 16.12.2026) ──────────
+# Drei Stellen, ein Chip: (1) Die grossen Zahl der Ergebniskarte zeigte im
+# Lauf den Rohtext "[string][char]0x2026" - ein unklammerter Cast im
+# Argumentmodus. (2) Die FERTIG-Marke muss den Takt IMMER erreichen, sonst
+# bleibt die Klicksperre ewig. (3) Akkordeon der Abschnitte und normale
+# Schrift im Verlauf ("Diese Sitzung"), Details-/Protokoll-Ausgaben bleiben
+# zeichentreu in Monoschrift.
+if (Test-Path $Gui) {
+    $guiText5j = Get-Content $Gui -Raw
+
+    # (1) Kein unklammerter Cast mehr in einem -Zahl-Argument; die Lauf-Zeile
+    #     klammert ihn ausdruecklich.
+    $rohCast5j = [regex]::Matches($guiText5j, 'Zeige-Ergebnis -Zahl \[string\]').Count
+    $klammert5j = $guiText5j -match 'Zeige-Ergebnis -Zahl \(\[string\]\[char\]0x2026\)'
+    if ($rohCast5j -eq 0 -and $klammert5j) {
+        Melde 'ok' 'Ergebniskarte: der Lauf-Punkt ist ein geklammerter Cast, kein Rohtext mehr'
+    } else {
+        Schlecht "Ergebniskarte: unklammerter Cast in -Zahl ($rohCast5j Treffer) oder Lauf-Zeile ohne Klammern"
+    }
+
+    # (2) Starte-Kette schreibt die FERTIG-Marke im finally - auch wenn das
+    #     Lesen der Ausgabe selbst stirbt. Hole-Funktion liest per AST, die
+    #     verschachtelten Klaemmerren stoeren den Textschnitt nicht.
+    $fnKette5j = Hole-Funktion $Gui @('Starte-Kette')
+    if ($fnKette5j -and $fnKette5j -match 'finally' -and
+        $fnKette5j -match 'MARKE_FERTIG \+ \$schlussCode') {
+        Melde 'ok' 'FERTIG-Marke steht im finally von Starte-Kette: die Klicksperre endet in jedem Fall'
+    } else {
+        Schlecht 'Starte-Kette schreibt die FERTIG-Marke nicht garantiert (finally fehlt) - Klicksperre kann ewig bleiben'
+    }
+
+    # (3a) Akkordeon: Zeige-Details klappt beim Oeffnen den Einstellungs-
+    #      Bereich zu; die Einstellungs-Kachel klappt beim Oeffnen die
+    #      Verlauf-Karte zu (ueber Zeige-Details $false, damit die Filter
+    #      mitgehen).
+    $fnDetails5j = Hole-Funktion $Gui @('Zeige-Details')
+    $kachelKlick5j = [regex]::Match($guiText5j, '(?s)\$E\.KachelEinstellungen\.Add_Click\(\{.*?\r?\n\}\)')
+    $akkordeon5j = $fnDetails5j -match "PanelEinstellungen\.Visibility = 'Collapsed'" -and
+        $kachelKlick5j.Success -and $kachelKlick5j.Value -match 'Zeige-Details \$false'
+    if ($akkordeon5j) {
+        Melde 'ok' 'Akkordeon: Einstellungen und Verlauf-Karte schliessen sich gegenseitig aus'
+    } else {
+        Schlecht 'Akkordeon fehlt: Zeige-Details oder die Einstellungs-Kachel klappt den anderen Bereich nicht zu'
+    }
+
+    # (3b) Schrift: die Sitzungszeilen erben die Oberflaechenschrift; die
+    #      Monoschrift darf in Neue-SitzZeile nicht mehr stehen (sie gehoert
+    #      nur ins Lauf-Details-Feld und in die zeichentreuen Ausgaben).
+    $fnSitzZeile5j = Hole-Funktion $Gui @('Neue-SitzZeile')
+    if ($fnSitzZeile5j -and $fnSitzZeile5j -notmatch 'Cascadia Mono|Consolas') {
+        Melde 'ok' 'Verlauf (Diese Sitzung) erbt die normale Oberflaechenschrift wie die Tageseintraege'
+    } else {
+        Schlecht 'Neue-SitzZeile setzt noch Monospace - der Verlauf liest sich wie die Shell'
     }
 }
 

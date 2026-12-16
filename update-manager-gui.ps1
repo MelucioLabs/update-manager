@@ -88,7 +88,7 @@ param(
 # (.github/workflows/release.yml) bricht ab, wenn der Tag v<Version> nicht zu
 # BEIDEN Konstanten passt; das Setup bekommt sie von dort. Grundlage fuer das
 # spaetere Selbst-Update (SELBST-UPDATE.md).
-$UpdaterVersion = '3.3.19'
+$UpdaterVersion = '3.3.20'
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -1076,7 +1076,10 @@ function Setze-Beschaeftigt {
         KlappLaufDetails $false
         $script:LaufAnzahl = 0
         $script:SicherZahl = 0
-        Zeige-Ergebnis -Zahl [string][char]0x2026 -Satz $T['status_laeuft'] -Zeit $T['status_dauert'] -Ton 'neutral'
+        # 3.3.20 (Regression aus 3.3.19): Die Klammern fehlten - im Argument-
+        # modus wertet PowerShell KEINE Typumwandlung aus, der Rohtext
+        # "[string][char]0x2026" landete als grosse Zahl in der Karte.
+        Zeige-Ergebnis -Zahl ([string][char]0x2026) -Satz $T['status_laeuft'] -Zeit $T['status_dauert'] -Ton 'neutral'
     }
     Aktualisiere-Kacheln
     $E.TxtStatus.Text = $Text
@@ -1234,24 +1237,32 @@ function Starte-Kette {
         # bekommt er ein Dateiende statt ewiger Stille.
         try { $prozess.StandardInput.Close() } catch { }
 
-        # stderr ASYNCHRON lesen: Waere es synchron und erst nach dem
-        # stdout-Block am Zug, blockt der Kindprozess an voller stderr-Pipe
-        # (~4 kB), statt weiter stdout zu schreiben - die Marke bleibt aus,
-        # die Oberflaeche wartet endlos (klassische Pipe-Sackgasse).
-        # So macht es Starte-Still in probe.ps1 seit je.
-        $fehlerFertig = $prozess.StandardError.ReadToEndAsync()
-        while (-not $prozess.StandardOutput.EndOfStream) {
-            $Warteschlange.Enqueue($prozess.StandardOutput.ReadLine())
+        # 3.3.20: Die FERTIG-Marke MUSS immer ankommen, auch wenn das Lesen
+        # selbst stirbt (David, 16.12.2026: nach "Nur nachsehen" blieben alle
+        # Kacheln gesperrt). Ohne Marke stoppt der Takt nie, die Klicksperre
+        # bleibt ewig. Das finally schreibt sie deshalb in JEDEM Fall; der
+        # Exit-Code steht erst nach WaitForExit fest, bei frueherem Scheitern
+        # wird -1 gemeldet.
+        try {
+            # stderr ASYNCHRON lesen: Waere es synchron und erst nach dem
+            # stdout-Block am Zug, blockt der Kindprozess an voller stderr-Pipe
+            # (~4 kB), statt weiter stdout zu schreiben - die Marke bleibt aus,
+            # die Oberflaeche wartet endlos (klassische Pipe-Sackgasse).
+            # So macht es Starte-Still in probe.ps1 seit je.
+            $fehlerFertig = $prozess.StandardError.ReadToEndAsync()
+            while (-not $prozess.StandardOutput.EndOfStream) {
+                $Warteschlange.Enqueue($prozess.StandardOutput.ReadLine())
+            }
+            $fehler = $fehlerFertig.Result
+            $prozess.WaitForExit()
+            if ($fehler -and $fehler.Trim()) {
+                $Warteschlange.Enqueue('[Fehler] ' + $fehler.Trim())
+            }
+        } finally {
+            $schlussCode = -1
+            try { $schlussCode = $prozess.ExitCode } catch { }
+            $Warteschlange.Enqueue($MARKE_FERTIG + $schlussCode)
         }
-        $fehler = $fehlerFertig.Result
-        $prozess.WaitForExit()
-        if ($fehler -and $fehler.Trim()) {
-            $Warteschlange.Enqueue('[Fehler] ' + $fehler.Trim())
-        }
-
-        # Der Exit-Code faehrt in der Marke mit. Bis zum 03.10.2026 wurde er
-        # nie gelesen: Das Fenster meldete "Fertig", egal was der Kern sagte.
-        $Warteschlange.Enqueue($MARKE_FERTIG + $prozess.ExitCode)
     })
 
     $Lauf.ps = $ps
@@ -1678,7 +1689,15 @@ $E.BtnFilterFehler.Add_Click({ $script:FilterFehler = $true; Zeige-ProtokollAnsi
 # und Protokoll oeffnen dieselbe Zusammenleg-Ansicht (eine Ansicht fuer
 # beides, Chip 49).
 $E.KachelEinstellungen.Add_Click({
-    $E.PanelEinstellungen.Visibility = if ($E.PanelEinstellungen.Visibility -eq 'Visible') { 'Collapsed' } else { 'Visible' }
+    # Akkordeon (3.3.20, David): beim Oeffnen klappt der bisherige Abschnitt
+    # (Verlauf-Karte) zu; ueber Zeige-Details $false gehen auch die Filter
+    # der Protokoll-Ansicht mit zu.
+    if ($E.PanelEinstellungen.Visibility -eq 'Visible') {
+        $E.PanelEinstellungen.Visibility = 'Collapsed'
+    } else {
+        if (Details-Offen) { Zeige-Details $false }
+        $E.PanelEinstellungen.Visibility = 'Visible'
+    }
     Aktualisiere-Kacheln
 })
 $E.KachelVerlauf.Add_Click({
@@ -1941,6 +1960,12 @@ function Zeige-Details {
     # nicht auf altem Stand steht.
     param([bool]$Ja)
     $E.PanelDetails.Visibility = if ($Ja) { 'Visible' } else { 'Collapsed' }
+    # Akkordeon (3.3.20, David): es ist immer nur EIN Abschnitt offen. Oeffnet
+    # die Verlauf-Karte, klappt der Einstellungs-Bereich zu - nicht mehr
+    # beides gleichzeitig untereinander.
+    if ($Ja -and $E.PanelEinstellungen.Visibility -eq 'Visible') {
+        $E.PanelEinstellungen.Visibility = 'Collapsed'
+    }
     $filterSicht = if ($Ja -and $AnsichtGeladen) { 'Visible' } else { 'Collapsed' }
     $E.BtnFilterAlles.Visibility = $filterSicht
     $E.BtnFilterFehler.Visibility = $filterSicht
@@ -2109,13 +2134,16 @@ function Markiere-Knopf {
 
 function Neue-SitzZeile {
     # One line of this session as a paragraph, same size as the day entries.
+    # 3.3.20 (David): die Sitzungszeilen trugen noch die Monoschrift des alten
+    # Protokoll-Felds. Die normale Oberflaechenschrift gehoert in diese
+    # Ansicht; zeichentreu bleiben nur das Lauf-Details-Feld und die
+    # Ausgabe-Grundlage. Ohne FontFamily/FontSize-Override erben die Zeilen
+    # Segoe UI 13 aus dem Dokument, genau wie die Tageseintraege darunter.
     param([string]$Zeile)
     $p = New-Object System.Windows.Documents.Paragraph
     $p.Margin = New-Object System.Windows.Thickness(0, 1, 0, 1)
     $p.Padding = New-Object System.Windows.Thickness(4, 1, 4, 1)
     $r = New-Object System.Windows.Documents.Run($Zeile)
-    $r.FontFamily = New-Object System.Windows.Media.FontFamily('Cascadia Mono, Consolas')
-    $r.FontSize = 12
     $r.Foreground = $fenster.FindResource('Schrift')
     [void]$p.Inlines.Add($r)
     return $p
