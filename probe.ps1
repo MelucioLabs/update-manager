@@ -1104,10 +1104,16 @@ if (Test-Path $Gui) {
         ) | Set-Content -LiteralPath $probelog -Encoding UTF8
         try {
             $zeile = & ([scriptblock]::Create($fn + "`nLies-LetztenLauf '$probelog'"))
-            if ($zeile -match '2026-09-02' -and $zeile -match 'Werkzeug A') {
+            # 3.3.23 (David): deutsches Datum ohne Sekunden im Kopf.
+            if ($zeile -match '02\.09\.2026 um 04:04(?!\d)' -and $zeile -match 'Werkzeug A') {
                 Melde 'ok' "letzter Lauf wird gelesen: $zeile"
             } else {
                 Schlecht "letzter Lauf falsch gelesen: $zeile"
+            }
+            if ($zeile -notmatch '04:04:\d\d') {
+                Melde 'ok' "Kopf-Datum ohne Sekunden: $zeile"
+            } else {
+                Schlecht "Kopf-Datum traegt noch Sekunden: $zeile"
             }
             if ($zeile -notmatch 'Fehler') {
                 Melde 'ok' "ein Fehler aus einem AELTEREN Lauf faerbt die Zeile nicht"
@@ -1124,7 +1130,7 @@ if (Test-Path $Gui) {
                 '[2026-09-03 04:02:00] [ERROR] [SILENT-FAILED] Silent Mode mit Fehlern beendet. Dauer: 2 Minuten'
             )
             $zeile2 = & ([scriptblock]::Create($fn + "`nLies-LetztenLauf '$probelog'"))
-            if ($zeile2 -match '2026-09-03' -and $zeile2 -match 'gescheitert' -and $zeile2 -notmatch 'Werkzeug A') {
+            if ($zeile2 -match '03\.09\.2026' -and $zeile2 -match 'gescheitert' -and $zeile2 -notmatch 'Werkzeug A') {
                 Melde 'ok' "ein gescheiterter Lauf steht als solcher in der Zeile: $zeile2"
             } else {
                 Schlecht "gescheiterter Lauf wird uebergangen oder schoengefaerbt: $zeile2"
@@ -2393,6 +2399,59 @@ Starte-AutoPruefung
         }
     }
 
+    # (a3) Oeffnungs-Stand aus dem stillen Lauf (3.3.23, David): Nur ein
+    #      ABGESCHLOSSENER, frischer Lauf ([SILENT-DONE] innerhalb der
+    #      24-h-Grenze) gilt als Stand; gescheitert, alt und fehlend lesen
+    #      als "kein Stand", damit die Oeffnung weiter nachsieht.
+    $fnStill14c = Hole-Funktion $Gui @('Hole-StillerLaufStand')
+    if (-not $fnStill14c) {
+        Schlecht 'Hole-StillerLaufStand fehlt im Fenster (Oeffnung nach stillem Lauf)'
+    } else {
+        $temp14g = Join-Path ([System.IO.Path]::GetTempPath()) ("um-stiller-fn-{0}" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Path $temp14g -Force | Out-Null
+        try {
+            $blockStill14c = [scriptblock]::Create(". '$Ansicht'`n" + $fnStill14c + @'
+
+$AnsichtGeladen = $true
+$PruefstandMaxStunden = 24
+$jetzt = (Get-Date).AddMinutes(-2)
+$alt   = (Get-Date).AddHours(-25)
+function Schreibe-Log14c($Datei, $Zeit, $Marke, $Zeilen) {
+    $alle = @("[{0}] [INFO] Silent Mode gestartet" -f $Zeit) + $Zeilen +
+            @("[{0}] [{1}] Silent Mode abgeschlossen. Dauer: 4 Minuten" -f $Zeit, $Marke)
+    Set-Content -LiteralPath $Datei -Value $alle -Encoding UTF8
+}
+$ergebnis = @()
+$frisch = Join-Path $args[0] 'frisch.log'
+Schreibe-Log14c $frisch ($jetzt.ToString('yyyy-MM-dd HH:mm:ss')) 'SILENT-DONE' @("[{0}] [SUCCESS] Aktualisiert: A, B (2 Updates)" -f $jetzt.ToString('yyyy-MM-dd HH:mm:ss'))
+$r = Hole-StillerLaufStand -Datei $frisch
+$ergebnis += 'frisch=' + $(if ($r -and $r.Lauf.Anzahl -eq 2) { 'ok' } else { 'schlecht' })
+$gescheitert = Join-Path $args[0] 'gescheitert.log'
+Schreibe-Log14c $gescheitert ($jetzt.ToString('yyyy-MM-dd HH:mm:ss')) 'SILENT-FAILED' @("[{0}] [ERROR] Winget antwortet nicht" -f $jetzt.ToString('yyyy-MM-dd HH:mm:ss'))
+$ergebnis += 'gescheitert=' + $(if (-not (Hole-StillerLaufStand -Datei $gescheitert)) { 'ok' } else { 'schlecht' })
+$alter = Join-Path $args[0] 'alt.log'
+Schreibe-Log14c $alter ($alt.ToString('yyyy-MM-dd HH:mm:ss')) 'SILENT-DONE' @()
+$ergebnis += 'alt=' + $(if (-not (Hole-StillerLaufStand -Datei $alter)) { 'ok' } else { 'schlecht' })
+$ergebnis += 'weg=' + $(if (-not (Hole-StillerLaufStand -Datei (Join-Path $args[0] 'fehlt.log'))) { 'ok' } else { 'schlecht' })
+Set-Content -LiteralPath (Join-Path $args[0] 'kaputt.log') -Value '[kaputt' -Encoding UTF8
+$ergebnis += 'kaputt=' + $(if (-not (Hole-StillerLaufStand -Datei (Join-Path $args[0] 'kaputt.log'))) { 'ok' } else { 'schlecht' })
+$ergebnis
+'@)
+            $stillFalsch = @()
+            foreach ($z14g in (& $blockStill14c $temp14g)) {
+                if ("$z14g" -notmatch '=(ok|schlecht)$') { continue }
+                if ("$z14g" -notmatch '=ok$') { $stillFalsch += "$z14g" }
+            }
+            if ($stillFalsch) {
+                Schlecht "Oeffnungs-Stand stiller Lauf falsch: $($stillFalsch -join ', ')"
+            } else {
+                Melde 'ok' 'Oeffnungs-Stand: frischer SILENT-DONE zaehlt, gescheitert/alt/fehlend/kaputt sieht weiter nach'
+            }
+        } finally {
+            Remove-Item -LiteralPath $temp14g -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     # (c) Das ECHTE Fenster: -Selbsttest mit -PruefstandDatei laesst die
     #     Oeffnungs-Sequenz gegen einen frischen Attrappen-Stand laufen und
     #     meldet Karte, Stand-Zeitpunkt und das Ausbleiben der Pruefung.
@@ -2405,7 +2464,17 @@ Starte-AutoPruefung
                 $zeit14e = (Get-Date).ToString('yyyy-MM-dd HH:mm')
                 @{ zeit = $zeit14e; gut = $true; sicher = 2; fehlertext = '' } | ConvertTo-Json -Compress |
                     Set-Content -LiteralPath $stand14e -Encoding UTF8
-                $r14e = Rufe-Gui -GuiArgumente @('-File', $Gui, '-Selbsttest', '-Sprache', $code14c, '-PruefstandDatei', $stand14e)
+                # 3.3.23: Auch das Log faehrt mit einer Attrappe - ein alter
+                # stiller Lauf darf die frische Pruefstand-Karte nicht
+                # ueberschreiben, das echte Protokoll dieser Maschine nicht
+                # hereinfunken.
+                $log14e = Join-Path $temp14e 'verlauf.log'
+                $altZeit14e = (Get-Date).AddDays(-3).ToString('yyyy-MM-dd HH:mm:ss')
+                @(
+                    "[$altZeit14e] [INFO] Silent Mode gestartet",
+                    "[$altZeit14e] [INFO] [SILENT-DONE] Silent Mode abgeschlossen. Dauer: 3 Minuten"
+                ) | Set-Content -LiteralPath $log14e -Encoding UTF8
+                $r14e = Rufe-Gui -GuiArgumente @('-File', $Gui, '-Selbsttest', '-Sprache', $code14c, '-PruefstandDatei', $stand14e, '-LogDatei', $log14e)
                 $karte14e = (($r14e.Aus | Where-Object { "$_" -like 'Karte:*' }) -join '').Trim()
                 $standZeile14e = (($r14e.Aus | Where-Object { "$_" -like 'Karte-Zeit:*' }) -join '').Trim()
                 $satz14e = if ($code14c -eq 'de') { 'Nachgesehen. Nichts verändert; 2 Sicherheitsupdates offen.' } else { 'Checked. Nothing changed; 2 security updates pending.' }
@@ -2418,6 +2487,42 @@ Starte-AutoPruefung
                 }
             } finally {
                 Remove-Item -LiteralPath $temp14e -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        # (f) Oeffnung nach stillem Lauf (3.3.23, David): frischer
+        #     SILENT-DONE im Log, alter Pruefstand - die Karte zeigt das
+        #     Ergebnis DIESES Laufs, klar beschriftet, und sieht nicht von
+        #     selbst nach. In beiden Sprachen wie in (c).
+        foreach ($code14f in @('de', 'en')) {
+            $temp14f = Join-Path ([System.IO.Path]::GetTempPath()) ("um-stiller-{0}-{1}" -f $code14f, [guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Path $temp14f -Force | Out-Null
+            try {
+                $stand14f = Join-Path $temp14f 'pruefstand.json'
+                $altZeit14f = (Get-Date).AddHours(-25).ToString('yyyy-MM-dd HH:mm')
+                @{ zeit = $altZeit14f; gut = $true; sicher = 0; fehlertext = '' } | ConvertTo-Json -Compress |
+                    Set-Content -LiteralPath $stand14f -Encoding UTF8
+                $log14f = Join-Path $temp14f 'verlauf.log'
+                $laufZeit14f = (Get-Date).AddMinutes(-2)
+                $laufIso14f = $laufZeit14f.ToString('yyyy-MM-dd HH:mm:ss')
+                @(
+                    "[$laufIso14f] [INFO] Silent Mode gestartet",
+                    "[$laufIso14f] [SUCCESS] Aktualisiert: Werkzeug A, Werkzeug B (2 Updates)",
+                    "[$laufIso14f] [INFO] [SILENT-DONE] Silent Mode abgeschlossen. Dauer: 4 Minuten"
+                ) | Set-Content -LiteralPath $log14f -Encoding UTF8
+                $r14f = Rufe-Gui -GuiArgumente @('-File', $Gui, '-Selbsttest', '-Sprache', $code14f, '-PruefstandDatei', $stand14f, '-LogDatei', $log14f)
+                $karte14f = (($r14f.Aus | Where-Object { "$_" -like 'Karte:*' }) -join '').Trim()
+                $standZeile14f = (($r14f.Aus | Where-Object { "$_" -like 'Karte-Zeit:*' }) -join '').Trim()
+                $satz14f = if ($code14f -eq 'de') { 'Es gab 2 Updates, alle erfolgreich installiert.' } else { 'There were 2 updates, all installed successfully.' }
+                $vorspann14f = if ($code14f -eq 'de') { 'Aktualisiert um ' } else { 'Updated at ' }
+                $datum14f = $laufZeit14f.ToString('dd.MM.yyyy, HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+                if ($r14f.Code -eq 0 -and $karte14f -like "*$satz14f" -and $standZeile14f -like "*$vorspann14f$datum14f*") {
+                    Melde 'ok' "Oeffnung nach stillem Lauf ($code14f): Karte zeigt das Ergebnis des Laufs ($standZeile14f), Pruefung blieb aus"
+                } else {
+                    Schlecht "Oeffnung nach stillem Lauf ($code14f) falsch: Code=$($r14f.Code) Karte='$karte14f' Stand='$standZeile14f'"
+                }
+            } finally {
+                Remove-Item -LiteralPath $temp14f -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
     }
@@ -2446,8 +2551,11 @@ if (Test-Path $Gui) {
     #     Einstellungen erzwingt ihn trotz Drossel, Banner und Toast sind
     #     echte Elemente des Fensters, und die Drossel ist eine benannte
     #     Konstante im Modul (nicht eine Zahl im Nirgendwo).
+    #     3.3.23 (David): Nach dem Abgleich entscheidet die Karte des
+    #     stillen Laufs (Zeige-StillerLaufKarte), ob die Oeffnung selbst
+    #     nachsieht - der Abgleich bleibt in der Kette davor.
     $verdrahtet14d = @()
-    if ($guiText14d -notmatch 'Pruefe-Neue-Fassung; Starte-AutoPruefung') {
+    if ($guiText14d -notmatch 'Pruefe-Neue-Fassung; if \(-not \(Zeige-StillerLaufKarte\)\) \{ Starte-AutoPruefung \}') {
         $verdrahtet14d += 'die Oeffnung ruft den Selbst-Update-Abgleich nicht auf'
     }
     if ($guiText14d -notmatch 'Pruefe-Neue-Fassung -Erzwungen') {

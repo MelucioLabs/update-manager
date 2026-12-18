@@ -371,6 +371,11 @@ update-manager/
 
 ## Changelog
 
+### v3.3.23 (unveröffentlicht, kommt mit dem Release-Lauf)
+- **Kein erneuter Scan nach dem stillen Lauf (David):** Lief der nächtliche Lauf durch, zeigt das Fenster beim Öffnen sein Ergebnis, klar beschriftet als Stand aus diesem Lauf („Aktualisiert um 18.12.2026, 04:10, Werte aus diesem Lauf“), statt noch einmal alles zu durchsuchen. Der Knopf Aktualisieren bleibt der Weg zu einem frischen Scan; ein gescheiterter oder fehlender stiller Lauf lässt die Öffnungs-Prüfung weiter anlaufen.
+- **Deutsches Datum im Kopf (David):** „18.12.2026 um 04:10“ statt „2026-12-18 um 04:10:26“; die Sekunden fallen weg, alle Kopf-Datumsangaben lesen sich gleich.
+- **Schlankerer Verlauf (David):** Update-Zeilen (mit Häkchen) stehen je Tag vorn und halbfett hervorgehoben; Fehler und Warnungen bleiben sichtbar; die Info-Zeilen (Protokoll gekürzt, Anlaufzeiten, BIOS-Hinweise, Support-Links) folgen in kompakter, leiser Schrift. Nichts wird gelöscht: Der Knopf Protokoll zeigt weiterhin alles vollständig.
+
 ### v3.3.7 (unveröffentlicht, kommt mit dem Release-Lauf)
 - **Starter-Fehlalarm behoben (Tafel 596):** der Starter las die Kommandozeile des Fensters per WMI; bei einem ERHÖHTEN Fenster ist die für ihn unsichtbar (NULL), also meldete er Fehler, obwohl die Oberfläche längst offen war. Das Fenster schreibt jetzt seine Prozess-ID nach `C:\ProgramData\UpdateManager\gui.pid` und nimmt die Datei beim Schließen mit; der Starter prüft diese Kennung und wartet 30 statt 5 Sekunden.
 - **Ein Haken, nicht zwei (Tafel 597):** stand in der Ergebniskarte als Zahl ein Haken (Nachsehen, oder Lauf ohne Updates), erschien daneben noch einmal das Symbol in Hakenform. Das Symbol tritt jetzt zurück.

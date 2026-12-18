@@ -78,7 +78,13 @@ param(
     # a temp copy, so the opening card can be measured without touching this
     # machine's real stand. Empty (the normal case) means: ProgramData, as
     # installed.
-    [string]$PruefstandDatei = ''
+    [string]$PruefstandDatei = '',
+
+    # Workshop override for the probe ONLY (3.3.23): points the log file at
+    # a temp copy, so the opening card of the last silent run can be measured
+    # without touching this machine's real log. Empty (the normal case)
+    # means: ProgramData, as installed.
+    [string]$LogDatei = ''
 )
 
 # ============================================
@@ -88,7 +94,7 @@ param(
 # (.github/workflows/release.yml) bricht ab, wenn der Tag v<Version> nicht zu
 # BEIDEN Konstanten passt; das Setup bekommt sie von dort. Grundlage fuer das
 # spaetere Selbst-Update (SELBST-UPDATE.md).
-$UpdaterVersion = '3.3.22'
+$UpdaterVersion = '3.3.23'
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -104,6 +110,10 @@ $Kern         = Join-Path $SkriptOrdner 'universal-update-manager.ps1'
 # auch ausserhalb, fuer die kurzen Abfragen zwischendurch.)
 $ExePfad      = (Get-Process -Id $PID).Path
 $LogPfad      = Join-Path $env:ProgramData 'UpdateManager\universal-update-manager.log'
+# Workshop-Override (-LogDatei, nur fuer die Probe): lenkt ALLE Log-Lese- und
+# -Schreibwege auf die angegebene Datei, damit die Oeffnungs-Karte des stillen
+# Laufs messbar ist, ohne die echten Protokoll dieser Maschine anzufassen.
+if ($LogDatei) { $LogPfad = $LogDatei }
 
 # Marker des Kerns: Das Fenster zaehlt die Zeilen, die der Kern mit
 # [Sicherheitsrelevant] schreibt, und zeigt die Zahl in der Ergebniskarte.
@@ -2154,6 +2164,48 @@ function Zeige-LetztenLaufKarte {
     }
 }
 
+# Oeffnungs-Stand aus dem letzten stillen Lauf (3.3.23, David): Lief der
+# naechtliche Lauf und hat er installiert, soll das Fenster sein ERGEBNIS
+# zeigen und nicht noch einmal alles durchscannen. Lesbar ist der Lauf nur,
+# wenn er ABGESCHLOSSEN ist ([SILENT-DONE], kein [SILENT-FAILED]) und frisch
+# ist (innerhalb derselben 24-h-Grenze wie der Pruefstand). Gescheiterte,
+# alte und fehlende Laeufe lesen als "kein Stand": Dann sieht die Oeffnung
+# weiter von selbst nach, wie bisher. Nie wirft: Ein kaputtes Protokoll
+# darf die Oeffnung nicht brechen, sie macht dann einfach weiter wie vorher.
+function Hole-StillerLaufStand {
+    param([string]$Datei = $LogPfad, [int]$MaxStunden = $PruefstandMaxStunden)
+    try {
+        if (-not $AnsichtGeladen) { return $null }
+        if (-not (Test-Path $Datei)) { return $null }
+        $zeilen = Get-Content -Path $Datei -Tail 400 -Encoding UTF8 -ErrorAction Stop
+        $lauf = Get-LetzterLauf (ConvertTo-ProtokollEintraege $zeilen)
+        if (-not $lauf.Gefunden -or $lauf.Gescheitert) { return $null }
+        $wann = [datetime]::ParseExact("$($lauf.Wann)", 'yyyy-MM-dd HH:mm',
+            [System.Globalization.CultureInfo]::InvariantCulture)
+        if (((Get-Date) - $wann).TotalHours -ge $MaxStunden) { return $null }
+        return @{ Lauf = $lauf; Zeit = $wann }
+    } catch { return $null }
+}
+
+# Die Oeffnungs-Karte dazu: Ergebnis des letzten Laufs, klar beschriftet als
+# Stand aus DIESEM Lauf (mit Uhrzeit), nicht als frische Pruefung. Ein noch
+# frischerer GUI-Pruefstand (Test-PruefstandFrisch) gewinnt: Er ist die
+# juengere Aussage ueber die Maschine. Rueckgabe $true heisst: Es gibt einen
+# gueltigen Stand, die Oeffnung braucht nicht selbst nachzusehen. Der Knopf
+# Aktualisieren bleibt unberuehrt - er sieht immer frisch nach.
+function Zeige-StillerLaufKarte {
+    param([string]$Datei = $LogPfad)
+    $eintrag = Hole-StillerLaufStand -Datei $Datei
+    if (-not $eintrag) { return $false }
+    $stand = Lese-Pruefstand
+    if ($stand -and (Test-PruefstandFrisch) -and $stand.Zeit -gt $eintrag.Zeit) { return $false }
+    $karte = Bilde-ErgebnisKarte $eintrag.Lauf -SprachTabelle $T
+    $wann = $eintrag.Zeit.ToString('dd.MM.yyyy, HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+    Zeige-Ergebnis -Zahl $karte.Zahl -Satz $karte.Satz `
+        -Zeit ($T['lauf_stand_format'] -f $wann) -Ton $karte.Ton
+    return $true
+}
+
 # Nach einem Lauf im Fenster: Zahl aus der Ausgabe, sonst Haken oder Ausrufezeichen.
 function Zeige-LaufErgebnis {
     param($Schluss, [string]$Art, [int]$Anzahl, [double]$Minuten)
@@ -2330,7 +2382,19 @@ function Zeige-ProtokollAnsicht {
             [void]$kopf.Inlines.Add($r); [void]$doc.Blocks.Add($kopf)
             # Erster Tageskopf = Grenze des Sitzungs-Abschnitts (Tafel 584).
             if ($null -eq $script:SitzTrenner) { $script:SitzTrenner = $kopf }
-            foreach ($ein in $tag.Eintraege) {
+            # Verlauf verschlankt (3.3.23, David): Was ein Update bekommen
+            # hat, steht vorn und hervorgehoben (Haken, halbfett); Fehler und
+            # Warnungen bleiben sichtbar. Die INFO-Zeilen (Protokoll
+            # gekuerzt, Anlaufzeiten, BIOS-Hinweise, Support-Links) ruecken
+            # ans Tagesende in kompakter Darstellung. Nichts wird geloescht:
+            # Vollstaendig bleibt alles im Protokoll (Knopf rechts unten).
+            # Ein aufklappbarer Bereich (Expander/Hyperlink) waere in der
+            # read-only RichTextBox nicht klickbar - darum die kompakte
+            # Variante.
+            $aktuell = @($tag.Eintraege | Where-Object { $_.Stufe -eq 'SUCCESS' })
+            $wichtig = @($tag.Eintraege | Where-Object { $_.Stufe -eq 'WARNING' -or $_.Stufe -eq 'ERROR' })
+            $infos   = @($tag.Eintraege | Where-Object { $_.Stufe -eq 'INFO' })
+            foreach ($ein in (@($aktuell) + @($wichtig))) {
                 $p = New-Object System.Windows.Documents.Paragraph
                 # Gleiche Abstaende wie die Sitzungszeilen oben (3.3.21, Punkt 2).
                 $p.Margin = New-Object System.Windows.Thickness(0, 2, 0, 2)
@@ -2343,7 +2407,24 @@ function Zeige-ProtokollAnsicht {
                 $zeichen.Foreground = $farbe[$ein.Stufe]
                 $text = New-Object System.Windows.Documents.Run($ein.Text)
                 $text.Foreground = $schrift
+                # Update-Zeilen tragen die Bedeutung in der Schrift mit (3.3.23):
+                # halbfett, sonst wie gehabt - Farbe bleibt allein beim Zeichen.
+                if ($ein.Stufe -eq 'SUCCESS') { $text.FontWeight = 'SemiBold' }
                 [void]$p.Inlines.Add($zeit); [void]$p.Inlines.Add($zeichen); [void]$p.Inlines.Add($text)
+                [void]$doc.Blocks.Add($p)
+            }
+            foreach ($ein in $infos) {
+                $p = New-Object System.Windows.Documents.Paragraph
+                # Kompakt, aber im selben Rhythmus wie die übrigen Eintraege:
+                # 2 px Abstand (die Probe waecht ueber die alten 1 px-Zeilen),
+                # die Kompaktheit kommt aus der kleineren, leisen Schrift.
+                $p.Margin = New-Object System.Windows.Thickness(0, 2, 0, 2)
+                $p.Padding = New-Object System.Windows.Thickness(4, 0, 4, 0)
+                $zeit = New-Object System.Windows.Documents.Run($ein.Zeit)
+                $zeit.FontFamily = $mono; $zeit.FontSize = 11; $zeit.Foreground = $lei
+                $text = New-Object System.Windows.Documents.Run($ein.Text)
+                $text.FontSize = 11; $text.Foreground = $lei
+                [void]$p.Inlines.Add($zeit); [void]$p.Inlines.Add('  '); [void]$p.Inlines.Add($text)
                 [void]$doc.Blocks.Add($p)
             }
         }
@@ -2377,7 +2458,19 @@ function Lies-LetztenLauf {
         $fertig = $zeilen | Where-Object { $_ -match '\[SILENT-(DONE|FAILED)\]' } | Select-Object -Last 1
         if (-not $fertig) { return $T['noch_kein_stiller'] }
         $gescheitert = $fertig -match '\[SILENT-FAILED\]'
-        $wann = if ($fertig -match '^\[([\d\-]+) ([\d:]+)\]') { "$($Matches[1]) um $($Matches[2])" } else { $T['unbekannt'] }
+        # Deutsches Datum im Kopf (3.3.23, David): 18.12.2026 um 04:10 statt
+        # 2026-12-18 um 04:10:26 - die Sekunden fallen weg, wie in den
+        # uebrigen Kopfzeilen (Zuletzt geprüft, Stand) schon seit dem
+        # Feldtest 26.11.2026. Ein unlesbares Datum bleibt, wie es ist.
+        $wann = $T['unbekannt']
+        if ($fertig -match '^\[([\d\-]+) ([\d:]+)\]') {
+            $rohTag = $Matches[1]; $rohUhr = $Matches[2]
+            try {
+                $tag = [datetime]::ParseExact($rohTag, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+                $uhr = if ($rohUhr -match '^(\d\d:\d\d)') { $Matches[1] } else { $rohUhr }
+                $wann = "{0} um {1}" -f $tag.ToString('dd.MM.yyyy', [System.Globalization.CultureInfo]::InvariantCulture), $uhr
+            } catch { $wann = "$rohTag um $rohUhr" }
+        }
 
         # Fehler NUR aus dem letzten Lauf, nicht aus der ganzen Datei: Ein
         # Fehler von vor drei Wochen ist keine Aussage ueber heute.
@@ -2824,7 +2917,11 @@ function Ende-Installation {
 # sie); zeigt die Karte, tritt sie zurueck — dieselbe Zeit zweimal waere
 # doppelt. Das Nachsehen am Start bleibt nur fuer einen fehlenden oder
 # veralteten Stand — Starte-AutoPruefung entscheidet das allein.
-$fenster.Add_ContentRendered({ Zeige-LetztePruefung; if (-not (Zeige-PruefstandKarte)) { Zeige-LetztenLaufKarte }; Aktualisiere-Kacheln; Lade-Nebenher; Pruefe-Neue-Fassung; Starte-AutoPruefung })
+# Nach einem abgeschlossenen stillen Lauf zeigt Zeige-StillerLaufKarte sein
+# Ergebnis (3.3.23, David) und die Oeffnung sieht nicht noch einmal nach;
+# ohne gueltigen Stand (fehlt, gescheitert, aelter als 24 h) bleibt es beim
+# bisherigen Weg: Starte-AutoPruefung entscheidet das allein.
+$fenster.Add_ContentRendered({ Zeige-LetztePruefung; if (-not (Zeige-PruefstandKarte)) { Zeige-LetztenLaufKarte }; Aktualisiere-Kacheln; Lade-Nebenher; Pruefe-Neue-Fassung; if (-not (Zeige-StillerLaufKarte)) { Starte-AutoPruefung } })
 
 if ($Abbild) {
     # NICHT das Fenster zeichnen, sondern seinen INHALT. Ein Window, das nie
@@ -2867,7 +2964,7 @@ if ($Selbsttest) {
     if ($PruefstandOverride) {
         Zeige-LetztePruefung
         if (-not (Zeige-PruefstandKarte)) { Zeige-LetztenLaufKarte }
-        Starte-AutoPruefung
+        if (-not (Zeige-StillerLaufKarte)) { Starte-AutoPruefung }
     }
     Lade-Nebenher
     $frist = [datetime]::UtcNow.AddSeconds(20)

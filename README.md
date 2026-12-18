@@ -308,6 +308,11 @@ update-manager/
 
 ## Changelog
 
+### v3.3.23 (unreleased, goes out with the release run)
+- **No re-scan after the silent run (David):** when the nightly run completed, the window shows its result on open, clearly labelled as the stand of that run ("Updated at 18.12.2026, 04:10, values from this run") instead of scanning everything again. The Update button remains the way to a fresh scan; a failed or missing silent run still lets the opening check run.
+- **German dates in the header (David):** "18.12.2026 um 04:10" instead of "2026-12-18 um 04:10:26"; seconds are dropped, all header dates read alike.
+- **Slimmer history (David):** update lines (with the check mark) come first in each day and stand out in semibold; errors and warnings stay visible; the info lines (log trimmed, startup times, BIOS notes, support links) follow in a smaller, quieter style. Nothing is deleted: the log button still shows everything.
+
 ### v3.3.7 (unreleased, goes out with the release run)
 - **Starter false alarm fixed (board 596):** the starter read the window's command line via WMI; for an ELEVATED window that reads as NULL, so it reported an error while the surface was already open. The GUI now writes its process id to `C:\ProgramData\UpdateManager\gui.pid` and removes the file on close; the starter checks that marker and waits 30 instead of 5 seconds.
 - **One check, not two (board 597):** when the result card showed a check mark as the number (check-only run, or a run with nothing to do), the icon next to it appeared as a second check. The icon now steps aside.
