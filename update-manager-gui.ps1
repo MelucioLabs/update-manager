@@ -1933,7 +1933,16 @@ $fenster.Add_PreviewKeyDown({
     param($sender, $keyEvent)
     if (([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -eq 0) { return }
     # Focus in a text field: hands off, the field owns the keys.
-    if ([System.Windows.Input.Keyboard]::FocusedElement -is [System.Windows.Controls.TextBoxBase]) { return }
+    # Deliberately NO type literal here (field report 28.12.2026): PowerShell
+    # resolves type literals only at runtime, and inside an event handler not
+    # until a key is pressed. The old literal named
+    # 'System.Windows.Controls.TextBoxBase' - a type that does not exist (the
+    # real TextBoxBase lives in the Primitives namespace) - so EVERY Ctrl
+    # keypress threw and took the window down with it. PSObject.TypeNames
+    # lists base classes as well (TextBox and RichTextBox both derive from
+    # Primitives.TextBoxBase) and cannot throw.
+    $fokus = [System.Windows.Input.Keyboard]::FocusedElement
+    if ($null -ne $fokus -and $fokus.PSObject.TypeNames -contains 'System.Windows.Controls.Primitives.TextBoxBase') { return }
     # An unmapped combo (say Ctrl+C on a button) must do nothing at all:
     # without this guard the lookup yields $null and the $E index with a
     # $null key throws under StrictMode - the window would go down.

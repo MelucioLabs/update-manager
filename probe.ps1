@@ -612,10 +612,23 @@ if (Test-Path $Gui) {
     }
 
     if ($guiText5c -match 'ModifierKeys\]::Control' -and
-        $guiText5c -match 'FocusedElement -is \[System\.Windows\.Controls\.TextBoxBase\]') {
+        $guiText5c -match "TypeNames -contains 'System\.Windows\.Controls\.Primitives\.TextBoxBase'") {
         Melde 'ok' "Kürzel greifen nur mit Strg und treten in Eingabefeldern zurück"
     } else {
         Schlecht "Kürzel-Handler prüft Strg oder Eingabefeld-Fokus nicht (Tippen darf nicht behindert werden)"
+    }
+
+    # Audit-Runde 1, NIEDRIG (Go-Kommentar 8149220563): Das TypeNames-Muster
+    # allein darf nicht irgendwo im File stehen. Gefordert wird der ganze
+    # Wächter als zusammenhängender Ausdruck: Bindung an
+    # Keyboard.FocusedElement, Null-Guard ($null -ne ...) vor der
+    # TypeNames-Pruefung, beides an derselben Variablen (Rueckverweis im
+    # Regex). Ohne Null-Guard wuerde $null.PSObject unter StrictMode werfen.
+    $waechterRegex5c = '\$(\w+)\s*=\s*\[System\.Windows\.Input\.Keyboard\]::FocusedElement[\s\S]{0,300}?if \(\$null -ne \$\1 -and \$\1\.PSObject\.TypeNames -contains ''System\.Windows\.Controls\.Primitives\.TextBoxBase'''
+    if ($guiText5c -match $waechterRegex5c) {
+        Melde 'ok' 'Fokus-Wächter hängt zusammen: FocusedElement-Bindung, Null-Guard und TypeNames-Pruefung an derselben Variablen'
+    } else {
+        Schlecht 'Fokus-Wächter unvollständig: FocusedElement-Bindung, Null-Guard und TypeNames-Pruefung müssen an derselben Variablen hängen (Audit NIEDRIG, Go-Kommentar 8149220563)'
     }
 
     # Ohne ContainsKey-Wächter liefert die Zuordnungs-Abfrage für eine NICHT
@@ -647,6 +660,51 @@ if (Test-Path $Gui) {
         Melde 'ok' "jedes Kürzel-Ziel ruft über seinen bestehenden Klick-Handler auf"
     } else {
         Schlecht "Kürzel-Ziele ohne eigenen Klick-Handler: $($ohneKlick -join ', ')"
+    }
+    # Befund 28.12.2026 (GUI-Absturz im Kürzel-Handler): Der Fokus-Wächter
+    # nutzte das Literal [System.Windows.Controls.TextBoxBase], einen Typ,
+    # den es nie gab (der echte heißt ...Primitives.TextBoxBase). Literale
+    # wertet PowerShell erst zur Laufzeit aus, im Event-Handler erst beim
+    # Tastendruck: Der Blindtest in Sektion 5 sieht so einen Fehler nicht,
+    # und der Regex oben hat das falsche Literal sogar eingefordert. Darum
+    # jetzt für ALLE Typ-Literale des Fenster-Skripts: Jedes muss auflösbar
+    # sein (dieselben drei Assemblys, die das Skript selbst lädt). Geprüft
+    # am geparsten AST, damit nur echte Literale zählen, keine Log-Tags
+    # wie [GUI] in Strings.
+    try {
+        Add-Type -AssemblyName PresentationFramework -ErrorAction Stop
+        Add-Type -AssemblyName PresentationCore -ErrorAction Stop
+        Add-Type -AssemblyName WindowsBase -ErrorAction Stop
+        $tokens5c = $null
+        $parseFehler5c = $null
+        $ast5c = [System.Management.Automation.Language.Parser]::ParseFile($Gui, [ref]$tokens5c, [ref]$parseFehler5c)
+        $literale5c = @($ast5c.FindAll({ $args[0] -is [System.Management.Automation.Language.TypeExpressionAst] }, $true) |
+            ForEach-Object { $_.TypeName.FullName } | Select-Object -Unique)
+        $unaufloesbar5c = @()
+        foreach ($name5c in $literale5c) {
+            try { $null = Invoke-Expression "[$name5c]" } catch { $unaufloesbar5c += $name5c }
+        }
+        if ($unaufloesbar5c.Count -eq 0) {
+            Melde 'ok' "alle $($literale5c.Count) Typ-Literale im Fenster-Skript lösen auf"
+        } else {
+            Schlecht "Typ-Literal(e) im Fenster-Skript nicht auflösbar: $($unaufloesbar5c -join ', ')"
+        }
+        # Die Semantik des neuen Fokus-Wächters selbst: TextBox und
+        # RichTextBox melden die Basisklasse über TypeNames, ein Knopf nicht.
+        $waechter5c = @(
+            (New-Object System.Windows.Controls.TextBox).PSObject.TypeNames -contains 'System.Windows.Controls.Primitives.TextBoxBase'
+            (New-Object System.Windows.Controls.RichTextBox).PSObject.TypeNames -contains 'System.Windows.Controls.Primitives.TextBoxBase'
+            -not ((New-Object System.Windows.Controls.Button).PSObject.TypeNames -contains 'System.Windows.Controls.Primitives.TextBoxBase')
+        )
+        if ($waechter5c -notcontains $false) {
+            Melde 'ok' 'Textfeld-Wächter: TextBox und RichTextBox erkannt, Knopf nicht'
+        } else {
+            Schlecht 'Textfeld-Wächter: TypeNames-Semantik trägt nicht (TextBox/RichTextBox/Knopf)'
+        }
+    } catch {
+        # Kein WPF in diesem Host (Linux): Die Prüfung entfällt, die
+        # Blindläufe in Sektion 5 tragen dort ohnehin den Befund.
+        Melde '--' 'Typ-Literal-Prüfung entfällt (kein WPF in diesem Host)'
     }
 }
 
